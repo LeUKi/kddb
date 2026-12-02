@@ -39,6 +39,8 @@ const IDLE_DROP_MS = 5000
 export interface PaintInput {
   cards: PublicCard[]
   rich: Map<number, number>
+  /** 还藏着末影之眼的卡（eye.ts eyeCardsOf） */
+  eyes: Set<number>
   view: Viewport
   level: Level
   focusId: number | null
@@ -110,7 +112,7 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
   const cache = useRef(new Map<number, Cached>())
   const sprites = useRef(new Map<string, { sprite: HTMLCanvasElement; pad: number } | null>())
   const pulses = useRef(new Map<number, { glow: Glow; at: number }>())
-  const farState = useRef({ cards: null as PublicCard[] | null, rich: null as Map<number, number> | null, skip: null as number | null, at: 0, timer: undefined as number | undefined })
+  const farState = useRef({ cards: null as PublicCard[] | null, rich: null as Map<number, number> | null, eyes: null as Set<number> | null, skip: null as number | null, at: 0, timer: undefined as number | undefined })
   const camState = useRef({ x: NaN, y: NaN, scale: NaN, movedAt: 0, settleTimer: undefined as number | undefined })
   const levelState = useRef({ level: input.level, at: 0 })
   const dropTimer = useRef<number | undefined>(undefined)
@@ -147,14 +149,14 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
       const relaid = map.layout(p.cards, p.view, ratio)
       if (relaid || map.missing) {
         map.paintCards(p.cards, skip)
-        map.paintGlows(p.cards, p.rich)
-        Object.assign(fs, { cards: p.cards, rich: p.rich, skip, at: performance.now() })
-      } else if (fs.cards !== p.cards || fs.rich !== p.rich || fs.skip !== skip) {
+        map.paintGlows(p.cards, p.rich, p.eyes)
+        Object.assign(fs, { cards: p.cards, rich: p.rich, eyes: p.eyes, skip, at: performance.now() })
+      } else if (fs.cards !== p.cards || fs.rich !== p.rich || fs.eyes !== p.eyes || fs.skip !== skip) {
         const since = performance.now() - fs.at
         if (since >= PAINT_EVERY_MS) {
           map.paintCards(p.cards, skip)
-          map.paintGlows(p.cards, p.rich)
-          Object.assign(fs, { cards: p.cards, rich: p.rich, skip, at: performance.now() })
+          map.paintGlows(p.cards, p.rich, p.eyes)
+          Object.assign(fs, { cards: p.cards, rich: p.rich, eyes: p.eyes, skip, at: performance.now() })
         } else fs.timer ??= window.setTimeout(() => {
           fs.timer = undefined
           request()
@@ -215,7 +217,7 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
         })
         // 光：先画（在卡下面）
         for (const card of visible) {
-          const glow = glowOf(card, p.rich.get(card.id))
+          const glow = glowOf(card, p.rich.get(card.id), p.eyes.has(card.id))
           if (!glow) {
             pulses.current.delete(card.id)
             continue

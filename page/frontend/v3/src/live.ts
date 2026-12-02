@@ -114,10 +114,11 @@ export function mergeLive(game: PublicGame, ahead: Map<number, LiveStep>, messag
       }
     } else if (card && (!card.cells[index] || step.torches || step.burned || step.noise !== undefined || step.closed || step.vaults)) {
       const cells = card.cells.slice()
-      const left = { ...card.left }
+      // 余量提示不显示的局卡上没有 left（docs/V3_ITEMS.md §25），不用减
+      const left = card.left ? { ...card.left } : undefined
       const take = (kind: Kind) => {
-        const count = left[kind]
-        if (count !== undefined) left[kind] = Math.max(0, count - 1)
+        const count = left?.[kind]
+        if (left && count !== undefined) left[kind] = Math.max(0, count - 1)
       }
       if (!cells[index]) {
         cells[index] = step.cell
@@ -131,7 +132,7 @@ export function mergeLive(game: PublicGame, ahead: Map<number, LiveStep>, messag
         opened.push({ cardId, index: burned.index, uid: 0 })
       }
       const next = {
-        ...card, cells, left,
+        ...card, cells, ...(left ? { left } : {}),
         ...(step.torches ? { torches: step.torches } : {}),
         ...(step.vaults ? { vaults: step.vaults } : {}),
         ...(step.noise !== undefined ? newerNoise(card, step) : {}),
@@ -203,12 +204,13 @@ export function mergeState(current: PublicGame | null, next: PublicGame, ahead: 
  */
 export function unionCard(before: PublicCard, card: PublicCard): PublicCard {
   const cells = card.cells.map((cell, index) => cell ?? before.cells[index] ?? null)
-  const left = { ...card.left }
-  for (const [kind, count] of Object.entries(before.left)) {
+  // 余量提示不显示的局卡上没有 left（docs/V3_ITEMS.md §25）
+  const left = card.left ? { ...card.left } : undefined
+  if (left) for (const [kind, count] of Object.entries(before.left ?? {})) {
     const key = kind as keyof typeof left
     if (count !== undefined && (left[key] === undefined || count < (left[key] as number))) left[key] = count
   }
-  const next = { ...card, cells, left, ...newerNoise(before, card), closed: before.closed || card.closed, ...(card.wokeBy ?? before.wokeBy ? { wokeBy: card.wokeBy ?? before.wokeBy } : {}) }
+  const next = { ...card, cells, ...(left ? { left } : {}), ...newerNoise(before, card), closed: before.closed || card.closed, ...(card.wokeBy ?? before.wokeBy ? { wokeBy: card.wokeBy ?? before.wokeBy } : {}) }
   return { ...next, finished: card.finished || finishedOf(next, cells) }
 }
 

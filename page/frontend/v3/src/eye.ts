@@ -38,11 +38,29 @@ export function nearestSpecial(cards: PublicCard[], x: number, y: number) {
 /** 末影水晶扣还没领的奖励的百分之几：TNT 的两倍，最多 100（和 game/shared/rules.mjs 一样）。 */
 export const crystalPercent = (rules: { tntPercent: number }) => Math.min(100, rules.tntPercent * 2)
 
+/**
+ * 还藏着末影之眼的卡（卡号）。游戏站发了余量就看余量；余量提示不显示时（卡上没有 left，docs/V3_ITEMS.md §25）
+ * 按公开的规矩算，和游戏站放眼的办法一样：珍珠长的卡（末地宝藏、末影之眼开的区块不算）每第 eyeEvery 张藏一颗，
+ * 那张卡上还没挖出眼就还在（岩浆吞不掉眼）。
+ */
+export function eyeCardsOf(cards: PublicCard[], eyeEvery: number | undefined): Set<number> {
+  const eyes = new Set<number>()
+  if (!eyeEvery) return eyes
+  let nth = 0
+  for (const card of [...cards].sort((a, b) => a.id - b.id)) {
+    if (isSpecial(card)) continue
+    nth += 1
+    if (card.left ? (card.left.eye ?? 0) > 0 : nth % eyeEvery === 0 && !card.cells.some(cell => cell?.kind === 'eye')) eyes.add(card.id)
+  }
+  return eyes
+}
+
 export function eyeStatus(cards: PublicCard[], eyeEvery: number | undefined): EyeStatus {
   if (!eyeEvery) return { kind: 'off' }
   const special = [...cards].reverse().find(openSpecial)
   if (special) return { kind: 'special', card: special }
-  const eye = cards.find(card => !isSpecial(card) && (card.left.eye ?? 0) > 0)
+  const eyes = eyeCardsOf(cards, eyeEvery)
+  const eye = cards.find(card => eyes.has(card.id))
   if (eye) return { kind: 'eye', card: eye }
   const normal = cards.filter(card => !isSpecial(card)).length
   return { kind: 'coming', cards: eyeEvery - (normal % eyeEvery) }

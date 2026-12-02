@@ -543,6 +543,48 @@ describe("不领的人（docs/V3_ITEMS.md §9）", () => {
   });
 });
 
+describe("余量提示（docs/V3_ITEMS.md §25）", () => {
+  /** 卡上的余量是一个对象（"left":{…}）；奖池还剩多少是一个数，不算 */
+  const cardLeft = (/** @type {unknown} */ value) => /"left":\{/.test(JSON.stringify(value));
+  const hidden = { ...info, params: { ...info.params, hint: "hide" } };
+  it("不显示：整局、挖一格的回答和两种推送、没挖成时带的卡，都没有每张卡还剩什么", async () => {
+    const room = new MineRoom(memory(), tools);
+    const { game } = await room.state(hidden, 10001, "xiaoming", NOW);
+    assert.equal(game.rules.hint, "hide");
+    assert.equal(cardLeft(game), false);
+    assert.equal(game.left, 10000);
+    const dug = await room.dig(hidden, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW, { compact: true });
+    assert.equal(dug.answer.ok, true);
+    assert.equal(cardLeft(dug.answer), false);
+    assert.equal(cardLeft(dug.broadcast), false);
+    assert.equal(cardLeft(dug.cell), false);
+    const taken = await room.dig(hidden, 10002, "xiaohong", { cardId: 1, index: 0 }, NOW + 5000);
+    assert.equal(taken.answer.ok, false);
+    assert.equal(/** @type {any} */ (taken.answer.card).id, 1);
+    assert.equal(cardLeft(taken.answer), false);
+    // 第一格挖到的是望远镜：用掉它，再用一次没有了（没用成时带上那张卡）
+    const used = await room.use(hidden, 10001, "xiaoming", { item: "spyglass", cardId: 1, index: 4 }, NOW + 5000);
+    const again = await room.use(hidden, 10001, "xiaoming", { item: "spyglass", cardId: 1, index: 5 }, NOW + 5000);
+    assert.equal(used.answer.ok, true);
+    assert.equal(again.answer.ok, false);
+    assert.equal(/** @type {any} */ (again.answer.card).id, 1);
+    assert.equal(cardLeft(used), false);
+    assert.equal(cardLeft(again), false);
+    assert.equal(cardLeft(await room.since(hidden, 10001, "xiaoming", 0, NOW + 5000)), false);
+  });
+  it("显示（旧判定器没有这一项、新判定器选了显示）：每张卡带着还剩什么", async () => {
+    for (const params of [info.params, { ...info.params, hint: "show" }]) {
+      const room = new MineRoom(memory(), tools);
+      const { game } = await room.state({ ...info, params }, 10001, "xiaoming", NOW);
+      assert.equal(game.rules.hint, undefined);
+      assert.equal(cardLeft(game), true);
+      assert.equal(typeof game.cards[0].left?.tnt, "number");
+      const dug = await room.dig({ ...info, params }, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW, { compact: true });
+      assert.equal(cardLeft(dug.broadcast), true);
+    }
+  });
+});
+
 describe("Stage 压测机器人", () => {
   it("照规则挖：轮着换机器人，每格都有推送，地图会长；没设钥匙的环境不认", async () => {
     const room = new MineRoom(memory(), tools);

@@ -6,7 +6,7 @@ import { ItemIcon } from '../../src/ItemIcon'
 import { CARD_PX, SLOT_PX } from './camera'
 import { McText } from './McText'
 import { Watchers } from './Peers'
-import { aboutMoney, chanceWords, decayingNoiseOf, leftoversOf, noiseOf, PLENTY, regionName, richestOf, tellOf } from './regions'
+import { aboutMoney, chanceWords, dangersOf, decayingNoiseOf, leftoversOf, leftShown, nearestOpenOf, noiseOf, regionName, richestOf } from './regions'
 import { dialogAtom, digIntervalAtom, focusRequestAtom, gameAtom, hongbaoAtom, uidAtom } from './state'
 import type { Kind, PublicCard, WokeBy } from './types'
 import { KIND_NAMES, money } from './types'
@@ -28,6 +28,8 @@ export function CardLabels({ card }: { card: PublicCard }) {
   const fixed = Object.keys(card.fixed ?? {}).length
   const dug = card.cells.filter(cell => cell && !cell.burn).length
   const deep = card.kind === 'deep'
+  // 余量提示不显示时（docs/V3_ITEMS.md §25）没有余量那一行：深暗之域上面照别的卡写挖了几格
+  const shown = useAtomValue(gameAtom)?.rules.hint !== 'hide'
   return <motion.div className="card-labels" style={style} aria-label={`${regionName(card)}的说明`}
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
     <div className="card-head">
@@ -39,25 +41,25 @@ export function CardLabels({ card }: { card: PublicCard }) {
         </button>
         <Watchers cardId={card.id} />
       </span>
-      {deep ? <Leftovers card={card} /> : <span className="card-progress">
+      {deep && shown ? <Leftovers card={card} /> : <span className="card-progress">
         {card.finished ? '挖完了' : `已挖 ${dug}/${card.cells.length - fixed}`}
       </span>}
     </div>
     <div className="card-foot">
-      {deep ? <Noise card={card} /> : <Leftovers card={card} />}
+      {deep ? <Noise card={card} /> : shown ? <Leftovers card={card} /> : <NextOpen card={card} />}
     </div>
   </motion.div>
 }
 
 /**
- * 余量（docs/V3_ITEMS.md §9）：还藏着约多少钱、有哪几样宝贝（几个用原版乱码盖住，每一帧跳）；
- * 挖得差不多了（挖完、关了也一样）就指去最富的那张，点一下飞过去。
+ * 余量（docs/V3_ITEMS.md §9）：还藏着约多少钱、有哪几样宝贝；挖得差不多了（挖完、关了也一样）就指去最富的那张，
+ * 点一下飞过去。余量提示显示时（§25）都写准数，宝贝后面写这种卡会有的危险（TNT、末影水晶、刷怪笼），0 个也写。
  */
 function Leftovers({ card }: { card: PublicCard }) {
   const game = useAtomValue(gameAtom)
   const unit = useAtomValue(hongbaoAtom)?.unit ?? 'LDC'
   const focus = useSetAtom(focusRequestAtom)
-  if (!game) return null
+  if (!game || !leftShown(game.rules)) return null
   const { worth, kinds, poor } = leftoversOf(card, game.rules, game.left)
   if (poor) {
     const richest = richestOf(game.cards, game.rules, game.left, card.id)
@@ -71,25 +73,33 @@ function Leftovers({ card }: { card: PublicCard }) {
       </button>
     </span>
   }
-  // 余量怎么说（docs/V3_ITEMS.md §15）：乱码、模糊、准数，一张卡只用一种
-  const { tell, covered } = tellOf(card)
-  const countOf = (kind: Kind) => card.left[kind] ?? 0
-  const said = kinds.map(kind => tell === 'exact' ? `${KIND_NAMES[kind]} ${countOf(kind)} 个` : tell === 'fuzzy' && countOf(kind) >= PLENTY ? `${KIND_NAMES[kind]}不少` : KIND_NAMES[kind]).join('、')
-  return <span className={`leftovers is-${tell}`} aria-label={`还藏着约 ${aboutMoney(worth)} ${unit}${kinds.length ? `${tell === 'exact' ? `，最后 ${covered} 格里有` : '，有'}${said}` : ''}`}>
+  const countOf = (kind: Kind) => card.left?.[kind] ?? 0
+  const dangers = dangersOf(card)
+  const said = [...kinds, ...dangers].map(kind => `${KIND_NAMES[kind]} ${countOf(kind)} 个`).join('、')
+  return <span className="leftovers" aria-label={`还藏着约 ${aboutMoney(worth)} ${unit}，还剩${said}`}>
     <span className="leftovers-label">还藏着约</span>
     <b className="leftovers-worth">{aboutMoney(worth)}</b>
     <span className="leftovers-label">{unit}</span>
-    {tell === 'exact' && kinds.length ? <span className="leftovers-label">最后 {covered} 格</span> : null}
-    {kinds.map(kind => <span key={kind} className="leftover"><ItemIcon kind={kind} size={18} />
-      {tell === 'garble' ? <McText text={HIDDEN_COUNT} color="#ffaa00" obfuscate />
-        : tell === 'exact' ? <McText text={String(countOf(kind))} color="#ffaa00" />
-          : countOf(kind) >= PLENTY ? <span className="leftover-plenty">不少</span> : null}
-    </span>)}
+    {kinds.map(kind => <span key={kind} className="leftover"><ItemIcon kind={kind} size={18} /><McText text={String(countOf(kind))} color="#ffaa00" /></span>)}
+    {dangers.map(kind => <span key={kind} className="leftover is-danger"><ItemIcon kind={kind} size={18} /><McText text={String(countOf(kind))} color="#ff5555" /></span>)}
   </span>
 }
 
-/** 余量里乱码的那几样：不管几个都画两个字，照真实位数写会露出是一位数还是两位数（2026-11-12 用户：两位数的还会更长） */
-const HIDDEN_COUNT = '00'
+/**
+ * 余量提示不显示时（docs/V3_ITEMS.md §25）：不知道哪张富，挖完的卡下面只指去离它最近的一张还没挖完的卡。
+ */
+function NextOpen({ card }: { card: PublicCard }) {
+  const game = useAtomValue(gameAtom)
+  const focus = useSetAtom(focusRequestAtom)
+  if (!game || (!card.finished && !card.closed)) return null
+  const next = nearestOpenOf(game.cards, card)
+  if (!next) return null
+  return <span className="leftovers is-poor">
+    <button type="button" className="go-richest" onClick={() => focus({ cardId: next.id, at: Date.now(), dig: true })}>
+      去最近一张没挖完的卡 ➜
+    </button>
+  </span>
+}
 
 /** 深暗之域的噪音条：旧局前面一段安全、斜纹那段是危险区；新局噪音会退，从安静到很吵一条颜色（NoiseDecaying）。 */
 function Noise({ card }: { card: PublicCard }) {

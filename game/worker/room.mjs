@@ -330,7 +330,7 @@ export class MineRoom {
       return {
         answer: {
           ok: false, message, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now),
-          ...(card ? { card: publicCard(card) } : {}),
+          ...(card ? { card: publicCard(card, game.rules) } : {}),
         },
         broadcast: null,
         cell: null,
@@ -372,8 +372,8 @@ export class MineRoom {
   publish(game, player, out, { left, over, stats }) {
     const { result, feed } = out;
     const card = game.cards[result.cardId];
-    const newCard = out.newCard ? publicCard(out.newCard) : null;
-    const broadcast = { type: "dig", seq: feed.seq, card: publicCard(card), newCard, feed, left, over, stats };
+    const newCard = out.newCard ? publicCard(out.newCard, game.rules) : null;
+    const broadcast = { type: "dig", seq: feed.seq, card: publicCard(card, game.rules), newCard, feed, left, over, stats };
     /** @type {CellMessage} */
     const cell = {
       type: "cell",
@@ -414,7 +414,7 @@ export class MineRoom {
       return {
         answer: {
           ok: false, message, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now),
-          ...(card ? { card: publicCard(card) } : {}),
+          ...(card ? { card: publicCard(card, game.rules) } : {}),
         },
         pushes: [],
       };
@@ -451,7 +451,7 @@ export class MineRoom {
       if (budget) entries.game = meta;
       if (card) {
         entries[`card:${card.id}`] = card;
-        const shown = publicCard(card);
+        const shown = publicCard(card, game.rules);
         answer.card = shown;
         pushes.push([{ type: "card", card: shown, left: game.pool - game.used, over: game.over }, null]);
       }

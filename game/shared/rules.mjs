@@ -52,7 +52,9 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   craftTorches?: 4,
  *   loot?: 1,
  *   step?: string,
+ *   hint?: 'hide',
  * }} Rules
+ * hint：余量提示（docs/V3_ITEMS.md §25）。'hide' 是不显示：每张卡还剩什么不发给网页；没有这一项是显示。
  */
 /** 挖开的格子；burn: 1 是被岩浆吞掉的（uid 0、名字空）。 @typedef {{ uid: number, name: string, at: number, burn?: 1 }} OpenCell */
 /**
@@ -359,6 +361,8 @@ export function rulesOf(/** @type {Record<string, unknown>} */ params, /** @type
     craftTorches: CRAFT_TORCHES,
     // 开图有奖、附魔台多几个地方（2026-11-13 起，docs/V3_ITEMS.md §19）；以前开的局没有这一项，照旧
     loot: 1,
+    // 余量提示（判定器第 13 版，docs/V3_ITEMS.md §25）：不显示时每张卡还剩什么不发给网页；旧判定器没有这一项，是显示
+    ...(params.hint === "hide" ? { hint: /** @type {const} */ ("hide") } : {}),
   });
 }
 
@@ -1715,8 +1719,9 @@ export function cellName(/** @type {Card} */ card, /** @type {number} */ index) 
  * 一张卡给大家看的样子：挖开的格子、剩下各种道具的数量；没挖开的牌不出去。新局的卡另有固定的格子
  * （fixed）、宝库还能开几次（vaults）、亮着的火把（torches）、深暗之域的噪音和关没关（noise、closed）；
  * 被岩浆吞掉的格子带 burn: 1。
+ * 余量提示不显示的局（rules.hint 'hide'，docs/V3_ITEMS.md §25）没有 left：网页显示多少，游戏站就只发多少。
  */
-export function publicCard(/** @type {Card} */ card) {
+export function publicCard(/** @type {Card} */ card, /** @type {Pick<Rules, 'hint'>|undefined} */ rules) {
   /** @type {Partial<Record<Kind, number>>} */
   const left = { ...card.composition };
   const cells = card.opened.map((open, index) => {
@@ -1726,7 +1731,8 @@ export function publicCard(/** @type {Card} */ card) {
     return { kind, uid: open.uid, name: open.name, at: open.at, ...(open.burn ? { burn: open.burn } : {}) };
   });
   return {
-    id: card.id, x: card.x, y: card.y, size: card.size, ...(card.kind ? { kind: card.kind } : {}), cells, left, finished: card.finished,
+    id: card.id, x: card.x, y: card.y, size: card.size, ...(card.kind ? { kind: card.kind } : {}), cells,
+    ...(rules?.hint === "hide" ? {} : { left }), finished: card.finished,
     // 复制一份：攒着没发的推送不能跟着之后的改动变
     ...(card.fixed ? { fixed: { ...card.fixed } } : {}),
     ...(card.vaults ? { vaults: { ...card.vaults } } : {}),
@@ -1763,7 +1769,7 @@ export function publicGame(/** @type {Game} */ game) {
     wrapUpAt: game.deadlineAt === null ? null : game.deadlineAt - WRAP_UP_MS,
     over: game.over,
     stats: game.stats,
-    cards: Object.values(game.cards).map(publicCard),
+    cards: Object.values(game.cards).map((card) => publicCard(card, game.rules)),
     feed: game.feed,
   };
 }

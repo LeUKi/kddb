@@ -86,3 +86,14 @@ test('没挖成时游戏站给的卡：开得多才换', () => {
   assert.deepEqual(out.opened, [{ cardId: 1, index: 9, uid: 8 }])
   assert.equal(live.mergeCard(out.game, card(1)).game, out.game)
 })
+
+// docs/V3_ITEMS.md §25：余量提示不显示的局卡上没有 left，推送放上去以后也不凭空多一个
+test('余量提示不显示：格子照样放上去，卡上一直没有余量', () => {
+  const { left: _left, ...bare } = card(1)
+  const out = live.mergeLive(game([bare]), new Map(), [step(1, 0), step(2, 3)])
+  assert.deepEqual(out.game.cards[0].cells.filter(Boolean).length, 2)
+  assert.equal('left' in out.game.cards[0], false)
+  const merged = live.unionCard(out.game.cards[0], { ...bare, cells: bare.cells.map((cell, index) => (index === 7 ? { kind: 'tnt', uid: 8, name: 'q', at: 3 } : cell)) })
+  assert.equal(merged.cells.filter(Boolean).length, 3)
+  assert.equal('left' in merged, false)
+})

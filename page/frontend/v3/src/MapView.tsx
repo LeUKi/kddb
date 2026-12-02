@@ -12,9 +12,9 @@ import { MapPaint } from './MapPaint'
 import type { PaintInput } from './MapPaint'
 import { HitGrid, NoiseBadge } from './HitGrid'
 import { cellUnder, torchPoint } from './paint'
-import { regionName, richnessOf } from './regions'
+import { leftShown, regionName, richnessOf } from './regions'
 import { landMs, PearlFlight } from './PearlFlight'
-import { isSpecial, nearestSpecial } from './eye'
+import { eyeCardsOf, isSpecial, nearestSpecial } from './eye'
 import { useCooling } from './Hud'
 import {
   aimAtom, blockedAtom, dig, focusRequestAtom, freshAtom, gameAtom, jpTargetAtom, heldAtom, hongbaoAtom, itemsVersionAtom, meAtom, newCardAtom, peekedAtom, pendingAtom, putDown, settledAtom, store, uidAtom,
@@ -33,6 +33,7 @@ import type { Kind, PublicCard } from './types'
 
 const DRAG_SLOP = 6
 const NO_RICH = new Map<number, number>()
+const NO_EYES = new Set<number>()
 const NO_KINDS = new Map<number, Kind>()
 const NO_SET = new Set<number>()
 
@@ -101,7 +102,9 @@ export function MapView() {
   const landed = useRef(false)
   const cards = useMemo(() => game?.cards ?? [], [game])
   // 越富越亮（docs/V3_ITEMS.md §9）：按还藏着多少钱，区块外面三档静止的金光
-  const richness = useMemo(() => (game ? richnessOf(game.cards, game.rules, game.left) : NO_RICH), [game])
+  // 余量提示不显示时（docs/V3_ITEMS.md §25）不知道哪张富，不亮；藏着眼的照公开的规矩算（eye.ts eyeCardsOf）
+  const richness = useMemo(() => (game && leftShown(game.rules) ? richnessOf(game.cards, game.rules, game.left) : NO_RICH), [game])
+  const eyes = useMemo(() => (game ? eyeCardsOf(game.cards, game.rules.eyeEvery) : NO_EYES), [game])
 
   const camera = useCallback((): Camera => ({ x: x.get(), y: y.get(), scale: scale.get() }), [x, y, scale])
 
@@ -644,7 +647,7 @@ export function MapView() {
   /** 当前卡能不能挖：挖卡那一级、轮得到、没挖完（挖完了拿着钥匙还能开宝库） */
   const diggable = level === 2 && !!focused && !blocked && me?.status === 'playing' && (!focused.finished || (held === 'key' && vaultsLeft(focused)))
   const paintInput: PaintInput = {
-    cards, rich: richness, view, level, focusId: focused?.id ?? null, uid, version, reduced,
+    cards, rich: richness, eyes, view, level, focusId: focused?.id ?? null, uid, version, reduced,
     peeks: peeksOf, opened: openedOf, pending, fresh,
     diggable, cooling: !!cooling.seconds, held: level === 2 ? held : null, preview: level === 2 && focused ? previewOf(focused) : null,
     peeked: peekShown,

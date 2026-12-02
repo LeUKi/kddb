@@ -49,8 +49,8 @@ export interface PublicCard {
   /** 末影之眼开出来的特殊区块（rules.special: 2 的局；末地宝藏、深暗之域、下界） */
   fromEye?: true
   cells: (OpenCell | null)[]
-  /** 旧局的卡没有 eye 这一项 */
-  left: Partial<Record<Kind, number>>
+  /** 还剩什么（旧局的卡没有 eye 这一项）；余量提示不显示的局（rules.hint 'hide'，docs/V3_ITEMS.md §25）游戏站不发 */
+  left?: Partial<Record<Kind, number>>
   finished: boolean
 }
 export interface FeedItem {
@@ -83,6 +83,8 @@ export interface Rules {
   loot?: 1
   /** 三方积分红包的最小单位（"1"、"0.5"、"100"…），所有的数都是多少个最小单位；LDC 和🐟红包没有（就是 0.01） */
   step?: string
+  /** 余量提示（docs/V3_ITEMS.md §25）：'hide' 是发红包的人选了不显示，卡上没有 left；旧局和选了显示的没有这一项 */
+  hint?: 'hide'
 }
 export interface PublicGame {
   seq: number; rules: Rules; pool: number; left: number

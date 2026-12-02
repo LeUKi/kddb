@@ -57,3 +57,17 @@ test('JP 指离你最近的还开着的特殊区块，一样近取新开的', ()
   assert.equal(eye.nearestSpecial(cards, 9, 0).id, 1)
   assert.equal(eye.nearestSpecial([card(5)], 0, 0), null)
 })
+
+// docs/V3_ITEMS.md §25：余量提示不显示时卡上没有 left，眼在哪按公开的规矩算，和游戏站放眼的办法一样
+test('不显示余量：每第 eyeEvery 张珍珠长的卡藏一颗，挖出来就没了；末地宝藏、末影之眼开的区块不算张数', () => {
+  const hidden = (id, fields = {}) => ({ id, x: id, y: 0, size: 5, cells: [], finished: false, ...fields })
+  const cards = [hidden(1), hidden(2), hidden(3), hidden(4, { kind: 'end' }), hidden(5, { kind: 'deep', fromEye: true }), hidden(6), hidden(7), hidden(8)]
+  // 珍珠长的是 1、2、3、6、7、8：第 3 张和第 6 张（卡 3、卡 8）
+  assert.deepEqual([...eye.eyeCardsOf(cards, 3)], [3, 8])
+  const dug = cards.map(card => (card.id === 3 ? { ...card, cells: [{ kind: 'eye', uid: 1, name: 'a', at: 1 }] } : card))
+  assert.deepEqual([...eye.eyeCardsOf(dug, 3)], [8])
+  assert.equal(eye.eyeStatus(dug.filter(card => card.id !== 5 && card.id !== 4), 3).card.id, 8)
+  assert.equal(eye.eyeCardsOf(cards, 0).size, 0)
+  // 显示余量的局照旧看 left
+  assert.deepEqual([...eye.eyeCardsOf([card(1, { left: { eye: 1 } }), card(2), card(3)], 3)], [1])
+})

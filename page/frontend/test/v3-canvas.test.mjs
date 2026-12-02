@@ -39,6 +39,11 @@ test('远处的光：末地宝藏、藏着眼的照旧，别的按越富越亮�
   assert.equal(canvas.glowOf(plain, 0), null)
   assert.deepEqual([1, 2, 3].map(rich => canvas.glowOf(plain, rich)), ['rich1', 'rich2', 'rich3'])
   assert.equal(canvas.glowOf({ ...plain, left: { eye: 1 } }, 3), 'eye')
+  // 余量提示不显示时卡上没有 left：藏没藏眼由 eye.ts 按规矩算好传进来（docs/V3_ITEMS.md §25）
+  const { left: _left, ...hidden } = plain
+  assert.equal(canvas.glowOf(hidden, 0, true), 'eye')
+  assert.equal(canvas.glowOf(hidden, 0, false), null)
+  assert.equal(canvas.glowOf(hidden), null)
   assert.equal(canvas.glowOf({ ...plain, kind: 'end' }, 3), 'end')
   assert.equal(canvas.glowOf({ ...plain, kind: 'end', finished: true }, 3), null)
 })

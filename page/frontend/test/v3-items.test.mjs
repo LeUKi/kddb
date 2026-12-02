@@ -447,27 +447,32 @@ test('最后一下：镐子、附魔镐只剩这一下、没有附魔台才算�
   assert.deepEqual(items.leftoversOf({ ...me, spyglasses: 0, items: { ...me.items, map: 0 } }), [])
 })
 
-// docs/V3_ITEMS.md §15（2026-11-12）：余量按区块和挖到哪一段，用乱码、模糊、准数之一说
-test('余量怎么说：开头、中段、收尾三段，各区块不一样；固定的格子不算没挖开', () => {
-  const at = (kind, size, dug, fixed = {}) => {
-    const cells = Array.from({ length: size * size }, (_, index) => index < dug ? { kind: 'stone', uid: 1, name: 'a', at: 1 } : null)
-    return { kind, cells, fixed }
-  }
-  // 普通 5×5：挖开 5 格（两成）是开头，挖开 10 格是中段，剩 6 格是收尾
-  assert.deepEqual(regions.tellOf(at(undefined, 5, 5)), { tell: 'garble', covered: 20 })
-  assert.deepEqual(regions.tellOf(at(undefined, 5, 10)), { tell: 'fuzzy', covered: 15 })
-  assert.deepEqual(regions.tellOf(at(undefined, 5, 19)), { tell: 'exact', covered: 6 })
-  // 7×7 剩不到两成（9 格）也是收尾
-  assert.equal(regions.tellOf(at(undefined, 7, 40)).tell, 'exact')
-  assert.equal(regions.tellOf(at('mine', 6, 15)).tell, 'garble')
-  assert.equal(regions.tellOf(at('mine', 6, 31)).tell, 'exact')
-  assert.equal(regions.tellOf(at('trial', 6, 31)).tell, 'fuzzy')
-  assert.equal(regions.tellOf(at('nether', 6, 2)).tell, 'fuzzy')
-  assert.equal(regions.tellOf(at('nether', 6, 15)).tell, 'exact')
-  assert.equal(regions.tellOf(at('deep', 7, 30)).tell, 'garble')
-  assert.equal(regions.tellOf(at('deep', 7, 44)).tell, 'fuzzy')
-  assert.equal(regions.tellOf(at('end', 3, 0)).tell, 'exact')
+// docs/V3_ITEMS.md §25（2026-12-02）：余量提示做成参数，不分前后期：显示时都写准数，危险也写；不显示时游戏站不发 left
+test('余量提示：显示时宝贝后面写这种卡会有的危险；不显示时没有余量、不亮、只指去最近一张没挖完的卡', () => {
+  const rules = { smallReward: 10, bigMultiplier: 5 }
+  assert.equal(regions.leftShown({}), true)
+  assert.equal(regions.leftShown({ hint: 'hide' }), false)
+  assert.deepEqual(regions.dangersOf({}), ['tnt'])
+  assert.deepEqual(regions.dangersOf({ kind: 'mine' }), ['tnt', 'spawner'])
+  assert.deepEqual(regions.dangersOf({ kind: 'end' }), ['crystal'])
+  assert.deepEqual(regions.dangersOf({ kind: 'nether' }), ['tnt'])
+  // 不显示：卡上没有 left，钱算 0、没有宝贝、不亮
+  const hidden = { id: 1, x: 0, y: 0, finished: false }
+  assert.equal(regions.worthOf(hidden, rules, 10000), 0)
+  assert.deepEqual(regions.leftoversOf(hidden, rules, 10000).kinds, [])
+  assert.equal(regions.richnessOf([hidden], rules, 10000).size, 0)
+  // 最近一张没挖完的：不算自己、挖完的、关了的；一样近取新长的
+  const cards = [
+    { id: 1, x: 0, y: 0, finished: true },
+    { id: 2, x: 1, y: 0, finished: true },
+    { id: 3, x: 0, y: 2, finished: false },
+    { id: 4, x: 2, y: 0, finished: false },
+    { id: 5, x: -1, y: 0, finished: false, closed: true },
+  ]
+  assert.equal(regions.nearestOpenOf(cards, cards[0]).id, 4)
+  assert.equal(regions.nearestOpenOf(cards, cards[1]).id, 4)
+  assert.equal(regions.nearestOpenOf(cards.slice(0, 2), cards[0]), null)
   // 宝库、装饰这些固定的格子不算没挖开
-  assert.equal(regions.coveredOf(at('trial', 5, 0, { 3: 'vault', 7: 'deco' })), 23)
-  assert.equal(regions.PLENTY, 4)
+  const cells = Array.from({ length: 25 }, () => null)
+  assert.equal(regions.coveredOf({ cells, fixed: { 3: 'vault', 7: 'deco' } }), 23)
 })

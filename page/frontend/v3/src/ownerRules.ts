@@ -29,6 +29,8 @@ export function ruleRows(rules: Rules, pool: number, unit: string): RuleRow[] {
   // 苦力怕只有道具版的局有；0 是发红包的人关了
   if (rules.items) rows.push({ label: '苦力怕', value: rules.creeper === 0 ? '这一局没有' : `手上有待领取的、${span(rules.creeper ?? 60)}不挖，会来炸掉 20%` })
   if (eye !== undefined) rows.push({ label: '末影之眼', value: eye ? `每 ${eye} 张卡藏一颗` : '这一局没有' })
+  // 余量提示（docs/V3_ITEMS.md §25）：旧判定器开的局没有这一项，是显示
+  rows.push({ label: '余量提示', value: rules.hint === 'hide' ? '卡上不标还剩什么' : '每张卡上标出还剩几个 TNT、钻石等' })
   rows.push({ label: '奖池', value: `${money(pool)} ${unit}，绿宝石每颗 ${money(rules.smallReward)}` })
   return rows
 }

@@ -1,7 +1,7 @@
 // 卡周围的说明（docs/V3_ITEMS.md §9）：区块叫什么、点问号看的说明、卡下面的余量和深暗之域的噪音。
 // 纯函数，网页和测试共用。
 import type { IconKind } from '../../src/game'
-import type { Biome, Kind, PublicCard, Rules } from './types'
+import type { Kind, PublicCard, Rules } from './types'
 import { BIOME_NAMES, currentStep, decimalsOf, stepMinor } from './types'
 
 /** 卡上面那一行的名字：区块名，普通卡是第几张。 */
@@ -51,21 +51,23 @@ export function regionAbout(card: Pick<PublicCard, 'kind'>, rules: Pick<Rules, '
 }
 
 /**
- * 余量（docs/V3_ITEMS.md §9，2026-11-11 用户选的“按第 9 节全做”）：不报“还剩几个”（只剩一个反而劝退），
- * 报这张卡还藏着多少钱、有哪几样宝贝（几个用原版乱码盖住），挖得差不多了就指去最富的那张。
- * 钱只按大家本来就看得到的余量算，没多给信息。
+ * 余量（docs/V3_ITEMS.md §9）：这张卡还藏着多少钱、有哪几样宝贝，挖得差不多了就指去最富的那张。
+ * 余量提示（§25，2026-12-02 用户：做成参数，不分前后期，要么不显示，要么直接展示）：显示时都写准数，
+ * 宝贝后面连 TNT、末影水晶、刷怪笼也写；不显示时游戏站不发每张卡还剩什么（card.left 没有），卡周围不写。
+ * 旧判定器开的局没有这一项，是显示。
  */
+export const leftShown = (rules: Pick<Rules, 'hint'>) => rules.hint !== 'hide'
 
 /** 每样东西大约值几份小奖：钻石按规则的倍数；附魔金苹果让手上的翻倍（有上限），按 3 份；箱子矿车一半是 2～4 份小奖。 */
 export function worthEach(rules: Pick<Rules, 'bigMultiplier'>): Partial<Record<Kind, number>> {
   return { emerald: 1, diamond: rules.bigMultiplier || 5, debris: 10, apple: 3, minecart: 1.5 }
 }
 
-/** 一张卡还藏着多少钱（和奖池一样的单位，整数）：不超过奖池剩下的。 */
+/** 一张卡还藏着多少钱（和奖池一样的单位，整数）：不超过奖池剩下的。不显示余量时是 0。 */
 export function worthOf(card: Pick<PublicCard, 'left'>, rules: Pick<Rules, 'smallReward' | 'bigMultiplier'>, poolLeft: number) {
   const each = worthEach(rules)
   let small = 0
-  for (const [kind, worth] of Object.entries(each) as [Kind, number][]) small += (card.left[kind] ?? 0) * worth
+  for (const [kind, worth] of Object.entries(each) as [Kind, number][]) small += (card.left?.[kind] ?? 0) * worth
   return Math.max(0, Math.min(Math.round(small * rules.smallReward), poolLeft))
 }
 
@@ -81,37 +83,20 @@ export function aboutMoney(points: number) {
 export const TREASURES: Kind[] = ['debris', 'diamond', 'apple', 'eye', 'pearl', 'minecart', 'emerald']
 
 /**
- * 余量怎么说（docs/V3_ITEMS.md §15，2026-11-12 用户定的）：乱码是不劝退（有，但不说多少），模糊是吸引（4 个以上写“不少”），
- * 准数最吸引，只在数字好看的时候用（剩下的格子少，带上“最后 N 格”；或者本来就是大奖）。一张卡同一时刻只用一种。
- * 按区块和这张卡挖到哪一段：开头（挖开不到三成）、中段、收尾（没挖开的剩 6 格以内，或不到两成）。
+ * 显示余量时写在宝贝后面的危险：这种卡本来会有的才写，0 个也写（没有 TNT 了正是要看的）。
+ * 末地宝藏只有末影水晶，废弃矿井多一个刷怪笼。
  */
-export type Tell = 'garble' | 'fuzzy' | 'exact'
-const TELLS: Record<Biome | 'normal', [Tell, Tell, Tell]> = {
-  normal: ['garble', 'fuzzy', 'exact'],
-  // 又黑又危险（蜘蛛网、刷怪笼），最后才亮
-  mine: ['garble', 'garble', 'exact'],
-  // 宝库是主角（宝库还能开几次照旧写准数），宝贝只说多不多
-  trial: ['fuzzy', 'fuzzy', 'fuzzy'],
-  // 岩浆一直在吞格子，个数在变少要看得见
-  nether: ['fuzzy', 'exact', 'exact'],
-  // 越挖越吵、会惊醒监守者，故意不给准数
-  deep: ['garble', 'garble', 'fuzzy'],
-  // 开出来就是大奖，摆在明面上抢
-  end: ['exact', 'exact', 'exact'],
+export function dangersOf(card: Pick<PublicCard, 'kind'>): Kind[] {
+  if (card.kind === 'end') return ['crystal']
+  if (card.kind === 'mine') return ['tnt', 'spawner']
+  return ['tnt']
 }
-/** 模糊的时候，几个以上写“不少” */
-export const PLENTY = 4
+
 /** 还没挖开的格子（装饰、宝库、岩浆这些固定的不算） */
 export function coveredOf(card: Pick<PublicCard, 'cells' | 'fixed'>) {
   let covered = 0
   card.cells.forEach((cell, index) => { if (!cell && !card.fixed?.[index]) covered += 1 })
   return covered
-}
-export function tellOf(card: Pick<PublicCard, 'cells' | 'fixed' | 'kind'>): { tell: Tell; covered: number } {
-  const total = card.cells.length - Object.keys(card.fixed ?? {}).length
-  const covered = coveredOf(card)
-  const stage = covered <= 6 || covered < total * 0.2 ? 2 : total - covered < total * 0.3 ? 0 : 1
-  return { tell: TELLS[card.kind ?? 'normal'][stage], covered }
 }
 
 /** 还没挖完、没关的卡。 */
@@ -124,7 +109,7 @@ export const poorCard = (card: Pick<PublicCard, 'finished' | 'closed'>, worth: n
 /** 卡下面那一行：还藏着多少钱、有哪几样宝贝。 */
 export function leftoversOf(card: Pick<PublicCard, 'left' | 'finished' | 'closed'>, rules: Pick<Rules, 'smallReward' | 'bigMultiplier'>, poolLeft: number) {
   const worth = worthOf(card, rules, poolLeft)
-  const kinds = TREASURES.filter(kind => (card.left[kind] ?? 0) > 0).slice(0, 4)
+  const kinds = TREASURES.filter(kind => (card.left?.[kind] ?? 0) > 0).slice(0, 4)
   return { worth, kinds, poor: poorCard(card, worth, rules) }
 }
 
@@ -136,6 +121,23 @@ export function richestOf(cards: PublicCard[], rules: Pick<Rules, 'smallReward' 
     const worth = worthOf(card, rules, poolLeft)
     if (poorCard(card, worth, rules)) continue
     if (!best || worth > best.worth) best = { card, worth }
+  }
+  return best
+}
+
+/**
+ * 余量提示不显示时，挖完的卡下面指去离它最近的一张还没挖完的卡（不知道哪张富，只说哪张近）；一样近取新长的。
+ */
+export function nearestOpenOf(cards: PublicCard[], from: Pick<PublicCard, 'id' | 'x' | 'y'>) {
+  let best: PublicCard | null = null
+  let far = Infinity
+  for (const card of cards) {
+    if (card.id === from.id || !open(card)) continue
+    const distance = Math.hypot(card.x - from.x, card.y - from.y)
+    if (distance < far || (distance === far && best && card.id > best.id)) {
+      best = card
+      far = distance
+    }
   }
   return best
 }

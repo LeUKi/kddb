@@ -125,9 +125,12 @@ const RICH: Record<RichGlow, { glow: string; blur: number }> = {
   rich3: { glow: '#ffd24a94', blur: 44 },
 }
 
-/** 发光的卡：没挖完的末地宝藏（金）、藏着眼的（紫），别的按还藏着多少钱分三档金光（rich：0 不亮）。 */
-export const glowOf = (card: PublicCard, rich = 0): Glow | null =>
-  isTreasure(card) ? (card.finished ? null : 'end') : (card.left.eye ?? 0) > 0 ? 'eye' : rich > 0 ? `rich${rich as 1 | 2 | 3}` : null
+/**
+ * 发光的卡：没挖完的末地宝藏（金）、藏着眼的（紫），别的按还藏着多少钱分三档金光（rich：0 不亮）。
+ * eye：这张卡还藏着眼（eye.ts eyeCardsOf；余量提示不显示时卡上没有 left，按公开的规矩算）。
+ */
+export const glowOf = (card: PublicCard, rich = 0, eye = (card.left?.eye ?? 0) > 0): Glow | null =>
+  isTreasure(card) ? (card.finished ? null : 'end') : eye ? 'eye' : rich > 0 ? `rich${rich as 1 | 2 | 3}` : null
 
 /** 新开一块不放进网页的画布 */
 function offscreen() {
@@ -213,13 +216,13 @@ export class FarMap {
   }
 
   /** 发光的卡（藏着眼的、没挖完的宝藏、越富越亮）：光变了的那一圈清掉重画 */
-  paintGlows(cards: PublicCard[], rich: Map<number, number>) {
+  paintGlows(cards: PublicCard[], rich: Map<number, number>, eyes?: Set<number>) {
     const element = this.glows
     const context = element?.getContext('2d')
     if (!element || !context) return
     const wanted = new Map<number, Glow>()
     for (const card of cards) {
-      const glow = glowOf(card, rich.get(card.id))
+      const glow = glowOf(card, rich.get(card.id), eyes?.has(card.id))
       if (glow) wanted.set(card.id, glow)
     }
     // 光只要一半清晰度（本来就是糊的），省四分之三的显存
