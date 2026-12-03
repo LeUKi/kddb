@@ -5,8 +5,8 @@
 
 import { budgetLeft, publicTorches } from "../shared/rules.mjs";
 
-/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2：火把 */
-export const REPLAY_FORMAT = 2;
+/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2 已经被 x-hb-origin 那次的缓存键用过；3：火把 */
+export const REPLAY_FORMAT = 3;
 
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */

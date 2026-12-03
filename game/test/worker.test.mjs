@@ -648,7 +648,7 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
       const player = /** @type {any} */ (storage.map.get(`player:${uid}`));
       assert.equal(list.at(-1).p, player.points + (player.chest ?? 0));
     }
-    assert.equal(storage.map.get("replay:final:2"), text);
+    assert.equal(storage.map.get("replay:final:3"), text);
     // 存起来以后不再重拼（每挖的记录没了也照样给）
     for (const key of [...storage.map.keys()]) if (key.startsWith("log:")) storage.map.delete(key);
     assert.equal(await new MineRoom(storage, tools).replay(ended), text);
