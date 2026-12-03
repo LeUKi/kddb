@@ -122,9 +122,31 @@ test('推送：接着的放上，长出的卡记第几挖，接不上的要重�
   assert.equal(source.acceptCell(replay, cell(1)), 'skip')
   assert.equal(source.acceptCell(replay, cell(3)), 'gap')
   assert.equal(source.acceptCell(replay, cell(2, { newCard: { id: 3, x: 0, y: 1, size: 6, cells: [], finished: false } })), 'ok')
-  assert.deepEqual(replay.digs.at(-1), { s: 2, u: 3, c: 1, i: 2, k: 'pearl', t: T0 + 2000, x: '末影珍珠长出了一张新卡' })
+  assert.deepEqual(replay.digs.at(-1), { s: 2, u: 3, c: 1, i: 2, k: 'pearl', t: T0 + 2000, x: '末影珍珠长出了一张新卡', l: 8000 })
   assert.deepEqual(replay.cards.at(-1), { id: 3, x: 0, y: 1, size: 6, born: 2 })
   assert.equal(replay.left, 8000)
   assert.equal(source.acceptCell(replay, cell(3, { over: true })), 'ok')
   assert.equal(replay.over, true)
+})
+
+test('奖池跟着时间轴：新局每挖记了的是准的；以前结束的局按手上的估（约）；以前还在进行的局拖回去不知道', () => {
+  // 新局：每挖带 l
+  const exact = replayOf([dig(1, 1, 1, 0, 'emerald', { l: 9990 }), dig(2, 2, 1, 1, 'emerald', { l: 9980 })], { left: 9980 })
+  const s1 = data.poolSeries(exact)
+  assert.deepEqual(data.poolAt(exact, s1, 1), { value: 9990, approx: false })
+  assert.deepEqual(data.poolAt(exact, s1, 0), { value: 10000, approx: false })
+  // 以前结束的局：奖池减去每人当时手上的；最后一挖写游戏站的准数
+  const old = replayOf([dig(1, 1, 1, 0, 'emerald', { a: 10, p: 10 }), dig(2, 2, 1, 1, 'diamond', { a: 50, p: 50 }), dig(3, 1, 1, 2, 'tnt', { a: -3, p: 7 })], { over: true, left: 9950 })
+  const s2 = data.poolSeries(old)
+  assert.deepEqual(data.poolAt(old, s2, 1), { value: 9990, approx: true })
+  assert.deepEqual(data.poolAt(old, s2, 2), { value: 9940, approx: true })
+  assert.deepEqual(data.poolAt(old, s2, 3), { value: 9950, approx: false })
+  // 以前还在进行的局：中间的不知道，最新一挖写现在的
+  const running = replayOf([dig(1, 1, 1, 0, 'emerald'), dig(2, 2, 1, 1, 'emerald'), dig(3, 3, 1, 2, 'emerald', { l: 9970 })], { left: 9970 })
+  const s3 = data.poolSeries(running)
+  assert.equal(data.poolAt(running, s3, 1), null)
+  assert.deepEqual(data.poolAt(running, s3, 3), { value: 9970, approx: false })
+  // 曲线：有数的才画，没数的那段断开
+  assert.ok(data.poolCurve(old, s2).line.startsWith('M'))
+  assert.equal(data.poolCurve(running, s3), null)
 })

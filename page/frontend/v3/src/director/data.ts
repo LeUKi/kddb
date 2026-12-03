@@ -4,8 +4,8 @@ import { finishedOf } from '../live'
 import type { Biome, Kind, PublicCard, RailShape, Rules, Stats } from '../types'
 import { KIND_NAMES } from '../types'
 
-/** 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 道具、x 动态里那句话；结束后 a 加减多少、p 挖完手上多少、b 盾牌挡住了 */
-export interface ReplayDig { s: number; u: number; c: number; i: number; k: Kind; t: number; v?: string; x?: string; a?: number; p?: number; b?: 1 }
+/** 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 道具、x 动态里那句话、l 挖完奖池还剩多少（新局才有）；结束后 a 加减多少、p 挖完手上多少、b 盾牌挡住了 */
+export interface ReplayDig { s: number; u: number; c: number; i: number; k: Kind; t: number; v?: string; x?: string; l?: number; a?: number; p?: number; b?: 1 }
 export interface ReplayCard {
   id: number; x: number; y: number; size: PublicCard['size']; kind?: Biome
   fixed?: PublicCard['fixed']; rails?: Record<string, RailShape>; fromEye?: true
@@ -22,6 +22,8 @@ export interface Replay {
   v: 1; over: boolean; seq: number; rules: Rules; pool: number; left: number
   openedAt: number; deadlineAt: number | null; stats: Stats
   names: Record<string, string>; cards: ReplayCard[]; digs: ReplayDig[]; seed?: string
+  /** 红包站在哪（游戏站回答的 x-hb-origin，页面自己放进来；拼“红包页”的链接） */
+  site?: string
 }
 
 /** 格子的名字，和游戏里一样：行是字母、列是数字（A1 在左上角） */
@@ -58,6 +60,73 @@ export function textOf(dig: ReplayDig) {
     case 'spyglass': case 'map': case 'potion': case 'key': case 'ender': return `捡到了${KIND_NAMES[dig.k]}`
     default: return `挖到了${KIND_NAMES[dig.k]}`
   }
+}
+
+/**
+ * 每一挖之后奖池还剩多少（§26 第 2 版）：新局每挖记了 l，是准的；以前结束的局按“奖池减去每人当时手上的”估
+ * （approx：不领的人后来被苦力怕炸掉的会回奖池，越往后越偏）；以前还在进行的局没有，是 NaN。
+ */
+export function poolSeries(replay: Replay) {
+  const count = replay.digs.length
+  const values = new Float64Array(count).fill(Number.NaN)
+  const approx = new Uint8Array(count)
+  const last = new Map<number, number>()
+  let held = 0
+  replay.digs.forEach((dig, index) => {
+    if (dig.p !== undefined) {
+      held += dig.p - (last.get(dig.u) ?? 0)
+      last.set(dig.u, dig.p)
+    }
+    if (dig.l !== undefined) values[index] = dig.l
+    else if (replay.over) {
+      values[index] = replay.pool - held
+      approx[index] = 1
+    }
+  })
+  return { values, approx }
+}
+
+/** 第 n 挖时奖池还剩多少；开局是整个奖池，最新（或最后）一挖是游戏站给的准数；不知道的是 null */
+export function poolAt(replay: Replay, series: ReturnType<typeof poolSeries>, n: number): { value: number; approx: boolean } | null {
+  if (n <= 0) return { value: replay.pool, approx: false }
+  if (n >= replay.digs.length) return { value: replay.left, approx: false }
+  const value = series.values[n - 1]
+  return Number.isNaN(value) ? null : { value, approx: series.approx[n - 1] === 1 }
+}
+
+/** 时间轴上的奖池曲线（SVG 0–1000 × 0–100）：最多取 600 个点，没有数的地方断开；越低挖走得越多 */
+export function poolCurve(replay: Replay, series: ReturnType<typeof poolSeries>) {
+  const count = replay.digs.length
+  if (count < 2) return null
+  const steps = Math.min(600, count - 1)
+  const points: [number, number][] = []
+  for (let step = 0; step <= steps; step++) {
+    const index = Math.round((step * (count - 1)) / steps)
+    points.push([((index + 0.5) / count) * 1000, series.values[index]])
+  }
+  const known = points.filter(([, value]) => !Number.isNaN(value)).map(([, value]) => value)
+  if (known.length < 2) return null
+  const low = Math.min(...known)
+  const top = Math.max(replay.pool, ...known)
+  const bottom = low - Math.max((top - low) * 0.15, 1)
+  const y = (value: number) => (100 - ((value - bottom) / (top - bottom)) * 100).toFixed(1)
+  let line = ''
+  let area = ''
+  let segment: [number, number][] = []
+  const flush = () => {
+    if (segment.length >= 2) {
+      const path = segment.map(([x, value], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y(value)}`).join('')
+      line += path
+      area += `${path}L${segment[segment.length - 1][0].toFixed(1)},100L${segment[0][0].toFixed(1)},100Z`
+    }
+    segment = []
+  }
+  for (const point of points) {
+    if (Number.isNaN(point[1])) flush()
+    else segment.push(point)
+  }
+  flush()
+  return line ? { line, area } : null
 }
 
 /** 第 n 挖（看到的最后一挖）时的序号和时刻；0 是开局 */

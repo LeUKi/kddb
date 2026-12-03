@@ -1,7 +1,7 @@
 // 一个红包一局（docs/V3_MAP.md §7）：地图、每人的分和机会、预算、动态。
 // Durable Object 里只有一份，挖和领都在这里排队，不会两个人挖到同一格。
 // 存储按键分开：game（不含卡的整局）、card:<id>、player:<uid>、log:<seq>（每一挖，
-// 用来重放核对；2026-12-03 起带动态里那句公开的话 text，导播台用）、nonce:<nonce>（用过的 nonce）。存储接口是 Durable Object 的
+// 用来重放核对；2026-12-03 起带动态里那句公开的话 text、挖完奖池还剩多少 l，导播台用）、nonce:<nonce>（用过的 nonce）。存储接口是 Durable Object 的
 // storage 那几个方法，测试里用一个 Map 顶替。
 
 import {
@@ -401,7 +401,7 @@ export class MineRoom {
       game: meta,
       [`card:${at.cardId}`]: cards[at.cardId],
       [`player:${uid}`]: player,
-      [`log:${String(game.seq).padStart(9, "0")}`]: { uid, cardId: at.cardId, index: at.index, at: now, text: out.feed.text },
+      [`log:${String(game.seq).padStart(9, "0")}`]: { uid, cardId: at.cardId, index: at.index, at: now, text: out.feed.text, l: game.pool - game.used },
     };
     if (out.newCard) entries[`card:${out.newCard.id}`] = out.newCard;
     await this.save(game, player, entries, now);
@@ -492,7 +492,7 @@ export class MineRoom {
       /** @type {CellMessage[]} */
       const updates = [];
       for (const each of cells) {
-        entries[`log:${String(each.feed.seq).padStart(9, "0")}`] = { uid, cardId: each.result.cardId, index: each.result.index, at: now, via: at.item, text: each.feed.text };
+        entries[`log:${String(each.feed.seq).padStart(9, "0")}`] = { uid, cardId: each.result.cardId, index: each.result.index, at: now, via: at.item, text: each.feed.text, l: each.left };
         if (each.newCard) entries[`card:${each.newCard.id}`] = each.newCard;
         const { broadcast, cell } = this.publish(game, player, each, each);
         pushes.push([broadcast, cell]);

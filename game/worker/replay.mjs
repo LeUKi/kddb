@@ -8,11 +8,11 @@ import { budgetLeft } from "../shared/rules.mjs";
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */
 /** @typedef {import("../shared/rules.mjs").Kind} Kind */
-/** 一挖的记录（room.mjs 存的 log:<seq>；text 是动态里那句公开的话，2026-12-03 起才有） @typedef {{ seq: number, uid: number, cardId: number, index: number, at: number, via?: string, text?: string }} Log */
+/** 一挖的记录（room.mjs 存的 log:<seq>；text 是动态里那句公开的话，2026-12-03 起才有） @typedef {{ seq: number, uid: number, cardId: number, index: number, at: number, via?: string, text?: string, l?: number }} Log */
 /**
- * 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 用的道具（附魔镐）、x 动态里那句公开的话（新局才有）；
+ * 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 用的道具（附魔镐）、x 动态里那句公开的话、l 挖完奖池还剩多少（这两样新局才有）；
  * 结束后 a、p（没有逐格记录的人没有）、b（盾牌挡住了）。
- * @typedef {{ s: number, u: number, c: number, i: number, k: Kind, t: number, v?: string, x?: string, a?: number, p?: number, b?: 1 }} ReplayDig
+ * @typedef {{ s: number, u: number, c: number, i: number, k: Kind, t: number, v?: string, x?: string, l?: number, a?: number, p?: number, b?: 1 }} ReplayDig
  */
 
 /** 不是挖一格的逐格记录：中毒算进下一挖，监守者算进上一挖，别的（苦力怕、末影箱、宝库）不算哪一挖的。 */
@@ -41,7 +41,7 @@ export function replayOf(game, logs, players) {
     names[log.uid] = cell.name;
     digs.push({
       s: log.seq, u: log.uid, c: log.cardId, i: log.index, k: card.deck[log.index], t: log.at,
-      ...(log.via ? { v: log.via } : {}), ...(log.text ? { x: log.text } : {}),
+      ...(log.via ? { v: log.via } : {}), ...(log.text ? { x: log.text } : {}), ...(log.l !== undefined ? { l: log.l } : {}),
     });
     if (!firstDig.has(log.cardId)) firstDig.set(log.cardId, log.seq);
     lastAt.set(log.cardId, log.at);

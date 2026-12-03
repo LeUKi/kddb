@@ -9,7 +9,12 @@ declare const __API_BASE__: string
 /** 游戏站的接口（用到时才算：测试里没有 window） */
 const base = () => new URL(__API_BASE__, window.location.href)
 
-export class NeedTicket extends Error {}
+/** 进行中的局要票据；site 是红包站在哪（打开红包页用） */
+export class NeedTicket extends Error {
+  constructor(readonly site: string | null) {
+    super('need ticket')
+  }
+}
 
 /** 向打开这一页的游戏页要这一局的票据；没有游戏页、它不答，就是 null。 */
 export function askTicket(hongbao: string): Promise<string | null> {
@@ -41,12 +46,15 @@ export async function loadReplay(hongbao: string, ticket: string | null): Promis
   const url = new URL('replay', base())
   url.searchParams.set('hb', hongbao)
   const response = await fetch(url, ticket ? { headers: { Authorization: `Ticket ${ticket}` } } : {})
-  if (response.status === 401) throw new NeedTicket()
+  const site = response.headers.get('x-hb-origin')
+  if (response.status === 401) throw new NeedTicket(site)
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: string } | null
     throw new Error(body?.message ?? `游戏站暂时读不到（${response.status}）`)
   }
-  return response.json() as Promise<Replay>
+  const replay = await response.json() as Replay
+  if (site) replay.site = site
+  return replay
 }
 
 /** 推送里长出来的卡，换成导播台要的样子。 */
@@ -67,7 +75,7 @@ export function acceptCell(replay: Replay, message: LiveCell): 'ok' | 'gap' | 's
   if (message.seq !== last + 1) return 'gap'
   const { cell } = message
   replay.names[cell.uid] = cell.name
-  replay.digs.push({ s: message.seq, u: cell.uid, c: message.cardId, i: message.index, k: cell.kind, t: cell.at, ...(message.text ? { x: message.text } : {}) })
+  replay.digs.push({ s: message.seq, u: cell.uid, c: message.cardId, i: message.index, k: cell.kind, t: cell.at, ...(message.text ? { x: message.text } : {}), l: message.left })
   replay.seq = message.seq
   replay.left = message.left
   replay.stats = message.stats

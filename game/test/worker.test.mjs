@@ -137,7 +137,7 @@ describe("一局", () => {
     assert.equal(broadcast?.type, "dig");
     assert.equal(broadcast?.seq, 1);
     assert.ok(storage.map.has("player:10001"));
-    assert.deepEqual(storage.map.get("log:000000001"), { uid: 10001, cardId: 1, index: 0, at: NOW, text: /** @type {any} */ (broadcast).feed.text });
+    assert.deepEqual(storage.map.get("log:000000001"), { uid: 10001, cardId: 1, index: 0, at: NOW, text: /** @type {any} */ (broadcast).feed.text, l: /** @type {any} */ (broadcast).left });
     assert.ok(!JSON.stringify(broadcast).includes("peeks"));
     assert.ok(!JSON.stringify(broadcast).includes("deck"));
   });
@@ -323,7 +323,8 @@ describe("道具和区块（docs/V3_ITEMS.md §4）", () => {
       assert.equal(v1.seq, updates[k].seq);
       assert.equal(v2, updates[k]);
     });
-    assert.deepEqual(storage.map.get("log:000000002"), { uid: 10001, cardId: 1, index: 7, at: NOW + 2000, via: "pick-x", text: /** @type {any} */ (storage.map.get("log:000000002")).text });
+    assert.deepEqual(storage.map.get("log:000000002"), { uid: 10001, cardId: 1, index: 7, at: NOW + 2000, via: "pick-x", text: /** @type {any} */ (storage.map.get("log:000000002")).text, l: /** @type {any} */ (storage.map.get("log:000000002")).l });
+    assert.equal(typeof /** @type {any} */ (storage.map.get("log:000000002")).l, "number");
     assert.equal(typeof /** @type {any} */ (storage.map.get("log:000000002")).text, "string");
     assert.equal(/** @type {any} */ (storage.map.get("player:10001")).items.pick.x, 0);
     assert.equal(/** @type {any} */ (storage.map.get("game")).seq, 5);
@@ -607,7 +608,10 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
       assert.equal(dig.k, /** @type {any} */ (storage.map.get(`card:${dig.c}`)).deck[dig.i]);
       assert.equal(typeof replay.names[dig.u], "string");
       assert.equal(dig.a, undefined);
+      assert.equal(typeof dig.l, "number");
     });
+    // 奖池还剩多少：最后一挖的就是现在的
+    assert.equal(replay.digs.at(-1).l, replay.left);
     assert.equal(replay.seed, undefined);
     assert.ok(replay.cards.length > 1);
     for (const card of replay.cards) {

@@ -1,13 +1,13 @@
 // 导播台（docs/V3_ITEMS.md §26）：游戏里点「导播台」开的新标签页。进行中实时跟着看，也能拖回去重放；
 // 结束后谁都能看（地址能转发），多每挖加减多少、没挖开的格子、种子；整局能下载。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { ItemIcon } from '../../../src/ItemIcon'
 import { formatUnits } from '../types'
-import { boomed, coordinate, cursorOf, exportOf, highlightsOf, playersAt, textOf, bigOf } from './data'
+import { boomed, coordinate, cursorOf, exportOf, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, textOf, bigOf } from './data'
 import type { Highlight, Replay, ReplayDig } from './data'
 import { acceptCell, askTicket, connectLive, loadReplay, NeedTicket } from './source'
 import { Stage } from './Stage'
+import { Spark, Track } from './Track'
 import type { Focus } from './Stage'
 
 const SPEEDS = [1, 10, 60] as const
@@ -19,7 +19,7 @@ const TONE_COLOR: Record<Highlight['tone'], string> = { bad: 'var(--d-boom)', go
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 
-type Phase = { kind: 'loading' } | { kind: 'ticket' } | { kind: 'error'; message: string } | { kind: 'ready' }
+type Phase = { kind: 'loading' } | { kind: 'ticket'; site: string | null } | { kind: 'error'; message: string } | { kind: 'ready' }
 
 export function Director() {
   const hongbao = useMemo(() => new URLSearchParams(window.location.search).get('hb') ?? '', [])
@@ -124,7 +124,7 @@ export function Director() {
         if (!(error instanceof NeedTicket)) throw error
         const ticket = await askTicket(hongbao)
         if (cancelled) return
-        if (!ticket) return setPhase({ kind: 'ticket' })
+        if (!ticket) return setPhase({ kind: 'ticket', site: error.site })
         ticketRef.current = ticket
         start(await loadReplay(hongbao, ticket))
       }
@@ -212,10 +212,23 @@ export function Director() {
     const total = Math.max(len, 1)
     const left = (seq: number) => `${(((seqIndex.get(seq) ?? 0) - 0.5) / total) * 100}%`
     return <>
-      {highlights.map(item => <i key={`${item.seq}-${item.title}`} className="d-tick" style={{ left: left(item.seq), background: TONE_COLOR[item.tone] }} />)}
-      {mineAll.map(dig => <i key={dig.s} className="d-tick is-mine" style={{ left: left(dig.s) }} />)}
+      <div className={`d-ticks${mineAll.length ? ' is-following' : ''}`}>
+        {highlights.map(item => <i key={`${item.seq}-${item.title}`} className="d-tick" style={{ left: left(item.seq), background: TONE_COLOR[item.tone] }} />)}
+      </div>
+      <div className="d-dots">{mineAll.map(dig => <i key={dig.s} className="d-dot" style={{ left: left(dig.s) }} />)}</div>
     </>
   }, [highlights, mineAll, seqIndex, len])
+  // 奖池：每一挖之后还剩多少、时间轴上的曲线（整局变了才重算）
+  const pool = useMemo(() => {
+    const data = replayRef.current
+    if (!data) return null
+    const series = poolSeries(data)
+    return { series, curve: poolCurve(data, series) }
+  }, [version])
+  const seekTo = useCallback((value: number) => {
+    setPlaying(false)
+    setN(value)
+  }, [])
   const highlightList = useMemo(() => highlights.map(item => {
     const index = seqIndex.get(item.seq) ?? 0
     return <button key={`${item.seq}-${item.title}`} type="button" className="d-hl" onClick={() => {
@@ -236,7 +249,7 @@ export function Director() {
   const mineRef = useRef<{ prev?: number; next?: number }>({})
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest?.('input, select, textarea, button')) return
+      if ((event.target as HTMLElement | null)?.closest?.('input, select, textarea, button, [role="slider"]')) return
       if (event.key === ' ') {
         event.preventDefault()
         setPlaying(value => !value)
@@ -251,11 +264,18 @@ export function Director() {
   if (phase.kind !== 'ready' || !replay) {
     return <main className="d-page d-center">
       {phase.kind === 'loading' ? <div className="d-loading" aria-label="正在读这一局"><div className="d-sheen" /><div className="d-sheen is-short" /></div>
-        : <div className="d-note"><h1>矿洞夺宝 · 导播台</h1><p>{phase.kind === 'ticket' ? '这一局还在进行，请回到游戏里点「导播台」打开。结束以后，这个地址谁都能直接看。' : phase.kind === 'error' ? phase.message : ''}</p></div>}
+        : <div className="d-note"><h1>矿洞夺宝 · 导播台</h1><p>{phase.kind === 'ticket' ? '这一局还在进行，请回到游戏里点「导播台」打开。结束以后，这个地址谁都能直接看。' : phase.kind === 'error' ? phase.message : ''}</p>
+          {phase.kind === 'ticket' && phase.site ? <a className="d-btn d-note-link" href={`${phase.site}/%F0%9F%A7%A7/${hongbao}`}>打开红包页</a> : null}</div>}
     </main>
   }
 
   const { at } = cursorOf(replay, n)
+  // 顶上的奖池跟着时间轴：以前结束的局是估的，写“约”；以前还在进行的局拖回去时不知道，不写
+  const poolNow = pool ? poolAt(replay, pool.series, n) : null
+  const labelAt = (value: number) => {
+    const left = pool ? poolAt(replay, pool.series, value) : null
+    return `第 ${value} 挖${left ? ` · 奖池${left.approx ? '约' : ''} ${money(left.value)}` : ''}`
+  }
   const atLive = !replay.over && n === len
   let playerCount = 0
   for (let low = 0, high = firstDigs.length; low < high;) {
@@ -287,8 +307,8 @@ export function Director() {
 
   // 动态：从第 n 挖往回取最近的几条（不把整局切一遍）
   const shownFeed: ReplayDig[] = []
-  const pool = follow === null ? replay.digs : upto
-  for (let i = (follow === null ? n : upto.length) - 1; i >= 0 && shownFeed.length < FEED_MAX; i--) shownFeed.push(pool[i])
+  const source = follow === null ? replay.digs : upto
+  for (let i = (follow === null ? n : upto.length) - 1; i >= 0 && shownFeed.length < FEED_MAX; i--) shownFeed.push(source[i])
   const feedCount = follow === null ? n : upto.length
 
   return <main className="d-page">
@@ -296,7 +316,8 @@ export function Director() {
       <header className="d-top">
         <div className="d-title"><b>矿洞夺宝 · 导播台</b><span>{replay.over ? '这一局结束了，地址可以直接转发' : '这一局还在进行'}</span></div>
         <span className={`d-pill${atLive ? ' is-live' : ''}`}>{replay.over ? '已结束' : atLive ? '实时' : '回看中'}</span>
-        <span className="d-stats">已挖 {n} 格 · {playerCount} 人 · 奖池还剩 {money(replay.left)}</span>
+        <span className="d-stats">已挖 {n} 格 · {playerCount} 人{poolNow ? <> · 奖池还剩{poolNow.approx ? '约' : ''} <b>{money(poolNow.value)}</b></> : null}</span>
+        {replay.site ? <a className="d-btn" href={`${replay.site}/%F0%9F%A7%A7/${hongbao}`} target="_blank" rel="noopener">红包页 ↗</a> : null}
         <button type="button" className="d-btn" onClick={download}>下载数据</button>
       </header>
       <div className="d-body">
@@ -324,10 +345,13 @@ export function Director() {
           {follow !== null ? <div className="d-follow">
             <div className="d-follow-head"><b>{followName}</b><span>{current ? `第 ${upto.length} / ${mine.length} 挖` : `还没挖到这里 · 一共 ${mine.length} 挖`}</span>
               <button type="button" className="d-close" onClick={() => followPlayer(null)} aria-label="不跟了">×</button></div>
-            <div className="d-strip">
-              {upto.slice(-8).map(dig => <button key={dig.s} type="button" className={`${boomed(dig) || dig.x?.includes('监守者') ? 'is-bad' : bigOf(dig) ? 'is-good' : ''}${dig === current ? ' is-now' : ''}`}
-                onClick={() => goTo(indexOfSeq(dig.s))} title={`第 ${dig.s} 挖：${textOf(dig)}`} aria-label={`第 ${dig.s} 挖：${textOf(dig)}`}><ItemIcon kind={dig.k} size={18} /></button>)}
-            </div>
+            {/* 结束后小卡里是他手上多少的曲线；进行中（不公开）还是最近 8 挖的图标 */}
+            {replay.over && mine.length > 0 && mine.every(dig => dig.p !== undefined)
+              ? <Spark digs={mine} upto={upto.length} onPick={dig => goTo(indexOfSeq(dig.s))} />
+              : <div className="d-strip">
+                {upto.slice(-8).map(dig => <button key={dig.s} type="button" className={`${boomed(dig) || dig.x?.includes('监守者') ? 'is-bad' : bigOf(dig) ? 'is-good' : ''}${dig === current ? ' is-now' : ''}`}
+                  onClick={() => goTo(indexOfSeq(dig.s))} title={`第 ${dig.s} 挖：${textOf(dig)}`} aria-label={`第 ${dig.s} 挖：${textOf(dig)}`}><ItemIcon kind={dig.k} size={18} /></button>)}
+              </div>}
             <div className="d-follow-nav">
               <button type="button" disabled={!mineRef.current.prev} onClick={() => mineRef.current.prev && goTo(mineRef.current.prev)}>上一挖</button>
               <button type="button" disabled={!mineRef.current.next} onClick={() => mineRef.current.next && goTo(mineRef.current.next)}>下一挖</button>
@@ -382,16 +406,7 @@ export function Director() {
         <div className="d-seg d-speeds" role="group" aria-label="倍速">
           {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value}×</button>)}
         </div>
-        <div className="d-track">
-          <div className={`d-ticks${follow !== null ? ' is-following' : ''}`}>
-            {ticks}
-          </div>
-          <input type="range" min={0} max={len} value={n} aria-label="第几挖" style={{ '--p': `${(n / Math.max(len, 1)) * 100}%` } as CSSProperties}
-            onChange={event => {
-              setPlaying(false)
-              setN(Number(event.target.value))
-            }} />
-        </div>
+        <Track len={len} n={n} ticks={ticks} curve={pool?.curve ?? null} onSeek={seekTo} labelAt={labelAt} />
         <span className="d-now">{n === 0 ? <><b>开局</b> · {clock.format(replay.openedAt)}</> : <><b>第 {replay.digs[n - 1].s} 挖</b> · {clock.format(at)}</>}</span>
       </footer>
     </section>

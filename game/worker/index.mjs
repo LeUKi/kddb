@@ -87,7 +87,8 @@ export default {
     // 导播台：不带票据来要的、已经结束的局，边缘缓存里有就不进房间（大家同时打开一个链接时）
     const shared = url.pathname === "/v3/api/replay" && request.method === "GET" && !request.headers.has("Authorization") && typeof caches !== "undefined";
     if (shared) {
-      const key = new Request(`${url.origin}/v3/api/replay?hb=${hongbao}`);
+      // c=2：2026-12-03 起回答多了 x-hb-origin，换个键不用以前缓存的
+      const key = new Request(`${url.origin}/v3/api/replay?hb=${hongbao}&c=2`);
       const hit = await caches.default.match(key);
       if (hit) return withCors(request, env, hit);
       const response = await stub.fetch(request);
@@ -265,12 +266,17 @@ export class MineObject extends DurableObject {
       if (route === "GET /replay") {
         const info = await this.info(hongbao);
         const ended = await this.room.ended(info);
+        // x-hb-origin：红包站在哪（导播台拼“红包页”的链接；生产、Stage 不一样）
         if (!ended && !(await this.ticketOf(request.headers.get("Authorization"), hongbao)))
-          return json({ message: "这一局还在进行，请从游戏里打开导播台", ticket: true }, 401);
+          return new Response(JSON.stringify({ message: "这一局还在进行，请从游戏里打开导播台", ticket: true }), {
+            status: 401,
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-hb-origin": this.env.HB_ORIGIN },
+          });
         return new Response(await this.room.replay(info), {
           headers: {
             "content-type": "application/json; charset=utf-8",
             "cache-control": ended ? `public, max-age=${REPLAY_CACHE_S}` : "no-store",
+            "x-hb-origin": this.env.HB_ORIGIN,
             ...(ended ? { "x-replay-ended": "1" } : {}),
           },
         });
