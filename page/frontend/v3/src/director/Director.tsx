@@ -5,7 +5,7 @@ import { ItemIcon } from '../../../src/ItemIcon'
 import { formatUnits } from '../types'
 import { boomed, coordinate, cursorOf, exportOf, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, textOf, bigOf } from './data'
 import type { Highlight, Replay, ReplayDig } from './data'
-import { acceptCell, askTicket, connectLive, loadReplay, NeedTicket } from './source'
+import { acceptCard, acceptCell, askTicket, connectLive, loadReplay, NeedTicket } from './source'
 import { Stage } from './Stage'
 import { Spark, Track } from './Track'
 import type { Focus } from './Stage'
@@ -105,6 +105,11 @@ export function Director() {
             stopLive()
             void reload()
           }, 3000)
+        },
+        // 插了火把（整张卡推一条）：换上这张卡的火把
+        card: message => {
+          const current = replayRef.current
+          if (current && acceptCard(current, message)) setVersion(value => value + 1)
         },
         open: () => {
           if (reconnected) void reload()

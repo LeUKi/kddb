@@ -10,7 +10,7 @@ import { EMOTE_GAP_MS, FLUSH_MS, FOLLOW_MAX, PresenceRoom, SLOT_PX, STALE_MS, SW
 import { readFileSync } from "node:fs";
 import { BOT_BASE, botKeyValid } from "../worker/bots.mjs";
 import { newCard } from "../shared/rules.mjs";
-import { amountsOf, bornOf } from "../worker/replay.mjs";
+import { amountsOf, bornOf, replayOf } from "../worker/replay.mjs";
 
 const SITE = "http://127.0.0.1:8730";
 const PAGE = "http://127.0.0.1:8787";
@@ -346,14 +346,15 @@ describe("道具和区块（docs/V3_ITEMS.md §4）", () => {
     const left = game.pool - game.used;
     const torch = await one.use(info, 10001, "xiaoming", { item: "torch", cardId: 1, index: 6 }, NOW);
     assert.equal(torch.answer.ok, true);
-    assert.deepEqual(/** @type {any} */ (torch.answer.card).torches, [{ at: 6, level: 1, name: "xiaoming", v: 2 }]);
+    // t：什么时候插的（导播台按它画，docs/V3_ITEMS.md §26）
+    assert.deepEqual(/** @type {any} */ (torch.answer.card).torches, [{ at: 6, level: 1, name: "xiaoming", v: 2, t: NOW }]);
     assert.deepEqual(torch.pushes, [[{ type: "card", card: torch.answer.card, left, over: false }, null]]);
     assert.equal(game.seq, seq);
     assert.equal(one.recent.length, 1);
     assert.equal(/** @type {any} */ (storage.map.get("card:1")).torches.length, 1);
     const boom = await one.dig(info, 10002, "xiaohong", { cardId: 1, index: 0 }, NOW, { compact: true });
     // 第 2 版：挖开了颜色也不变
-    assert.deepEqual(boom.cell?.torches, [{ at: 6, level: 1, name: "xiaoming", v: 2 }]);
+    assert.deepEqual(boom.cell?.torches, [{ at: 6, level: 1, name: "xiaoming", v: 2, t: NOW }]);
     const trial = biome(game, "trial");
     // 没插过火把的卡的推送没有这一项
     const plain = await one.dig(info, 10002, "xiaohong", { cardId: trial.id, index: trial.deck.findIndex((_, index) => !trial.fixed?.[index]) }, NOW + 2000, { compact: true });
@@ -647,10 +648,21 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
       const player = /** @type {any} */ (storage.map.get(`player:${uid}`));
       assert.equal(list.at(-1).p, player.points + (player.chest ?? 0));
     }
-    assert.equal(storage.map.get("replay:final"), text);
+    assert.equal(storage.map.get("replay:final:2"), text);
     // 存起来以后不再重拼（每挖的记录没了也照样给）
     for (const key of [...storage.map.keys()]) if (key.startsWith("log:")) storage.map.delete(key);
     assert.equal(await new MineRoom(storage, tools).replay(ended), text);
+  });
+  it("火把：第 2 版的都给（带什么时候插的），第 1 版的只给最后亮着的", () => {
+    const deck = Array(25).fill("emerald");
+    const opened = Array(25).fill(null);
+    opened[0] = { kind: "emerald", uid: 1, name: "a", at: 100 };
+    const game = /** @type {any} */ ({
+      seed: "s", rules: {}, pool: 100, used: 0, openedAt: 0, deadlineAt: null, seq: 1, stats: {}, over: false,
+      cards: { 1: { id: 1, x: 0, y: 0, size: 5, deck, opened, finished: false, torches: [{ at: 0, uid: 1, name: "a", level: 1, t: 150 }, { at: 6, uid: 2, name: "b", level: 0 }] } },
+    });
+    const replay = replayOf(game, [{ seq: 1, uid: 1, cardId: 1, index: 0, at: 100 }], null);
+    assert.deepEqual(replay.cards[0].torches, [{ at: 0, level: 1, name: "a", v: 2, t: 150 }, { at: 6, level: 0, name: "b", v: 2 }]);
   });
   it("以前的局没记第几挖长的：按挖到珍珠、末影之眼的先后配，配不上的算在它第一次被挖", () => {
     const cards = /** @type {any[]} */ ([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);

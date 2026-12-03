@@ -2,7 +2,7 @@
 // 小画布），上面再画金边、没挖开的底牌、谁挖的气泡。镜头四种：全图、一张卡、跟着一个人、自己拖过的。
 // 只在镜头在动、有闪一下的格子、有气泡时一帧帧画，闲着不画。
 import { useEffect, useRef } from 'react'
-import { CARD_BORDER, CARD_PX, PAD, SLOT_PX } from '../camera'
+import { CARD_BORDER, CARD_PX, GAP, PAD, SLOT_PX } from '../camera'
 import { cellRect, drawCard, ICONS, image, whenImages } from '../thumb'
 import { BIOME_NAMES } from '../types'
 import type { PublicCard } from '../types'
@@ -35,6 +35,7 @@ const POP_MS = 380
 const BOOM_MS = 650
 const BUBBLE_MS = 1700
 const CAMERA_MS = 520
+const TORCH = 'textures/block/torch.png'
 
 export function Stage(props: StageProps) {
   const wrap = useRef<HTMLDivElement>(null)
@@ -284,6 +285,19 @@ class Engine {
         context.fillText(`第 ${card.id} 张${card.kind ? ` · ${BIOME_NAMES[card.kind]}` : ''}${card.closed ? ' · 监守者醒了，关了' : ''}`, left, top - 4)
       }
       const inset = (PAD + CARD_BORDER) * scale
+      // 离近了在插着火把的地方画火把（光点 drawCard 已经画了）：第 2 版在格子正中，第 1 版在四格相交的角上
+      if (card.torches?.length) {
+        const torchImg = image(TORCH)
+        if (!torchImg) missing = true
+        for (const torch of card.torches) {
+          const rect = cellRect(card.size, torch.at, scale)
+          if (!torchImg || rect.side < 14) continue
+          const icon = rect.side * (torch.v === 2 ? 0.5 : 0.36)
+          const cx = left + inset + rect.x + (torch.v === 2 ? rect.side / 2 : -GAP * scale / 2)
+          const cy = top + inset + rect.y + (torch.v === 2 ? rect.side / 2 : -GAP * scale / 2)
+          context.drawImage(torchImg, cx - icon / 2, cy - icon / 2, icon, icon)
+        }
+      }
       const deck = deckOf.get(card.id)
       card.cells.forEach((cell, index) => {
         const rect = cellRect(card.size, index, scale)

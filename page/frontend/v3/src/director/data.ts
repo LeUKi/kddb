@@ -1,7 +1,7 @@
 // 导播台（docs/V3_ITEMS.md §26）的数据：游戏站 GET /v3/api/replay 给的整局（game/worker/replay.mjs），
 // 和按时间轴上第几挖拼出来的地图、精彩、玩家、下载的文件。纯函数，页面和测试共用。
 import { finishedOf } from '../live'
-import type { Biome, Kind, PublicCard, RailShape, Rules, Stats } from '../types'
+import type { Biome, Kind, PublicCard, RailShape, Rules, Stats, Torch } from '../types'
 import { KIND_NAMES } from '../types'
 
 /** 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 道具、x 动态里那句话、l 挖完奖池还剩多少（新局才有）；结束后 a 加减多少、p 挖完手上多少、b 盾牌挡住了 */
@@ -15,6 +15,8 @@ export interface ReplayCard {
   burned?: [number, Kind, number][]
   /** 监守者什么时候关了这张卡 */
   closedAt?: number
+  /** 火把（大家都看得见）；t 是什么时候插的，没有的只在最新一挖画 */
+  torches?: Torch[]
   /** 结束后才有：每一格是什么 */
   deck?: Kind[]
 }
@@ -99,10 +101,11 @@ export function poolCurve(replay: Replay, series: ReturnType<typeof poolSeries>)
   const count = replay.digs.length
   if (count < 2) return null
   const steps = Math.min(600, count - 1)
-  const points: [number, number][] = []
+  // 横着和滑块对齐：第 n 挖之后的那一点在 n / 总挖数；开局（整个奖池）在最左边
+  const points: [number, number][] = [[0, replay.pool]]
   for (let step = 0; step <= steps; step++) {
     const index = Math.round((step * (count - 1)) / steps)
-    points.push([((index + 0.5) / count) * 1000, series.values[index]])
+    points.push([((index + 1) / count) * 1000, index === count - 1 ? replay.left : series.values[index]])
   }
   const known = points.filter(([, value]) => !Number.isNaN(value)).map(([, value]) => value)
   if (known.length < 2) return null
@@ -129,6 +132,13 @@ export function poolCurve(replay: Replay, series: ReturnType<typeof poolSeries>)
   return line ? { line, area } : null
 }
 
+/** 第 n 挖时插着的火把：记了时刻的到那时插了的；没记时刻的（以前的局）只在最新一挖；卡关了不画 */
+export function torchesAt(replay: Replay, source: ReplayCard, n: number, at: number, closed: boolean) {
+  if (closed || !source.torches?.length) return []
+  const latest = n >= replay.digs.length
+  return source.torches.filter(torch => latest || (torch.t !== undefined && torch.t <= at))
+}
+
 /** 第 n 挖（看到的最后一挖）时的序号和时刻；0 是开局 */
 export function cursorOf(replay: Replay, n: number) {
   const last = replay.digs[n - 1]
@@ -148,12 +158,13 @@ export function cardsAt(replay: Replay, n: number) {
     const cells: PublicCard['cells'] = Array(count).fill(null)
     for (const [index, kind, when] of source.burned ?? []) if (when <= at) cells[index] = { kind, uid: 0, name: '', at: when, burn: 1 }
     const closed = source.closedAt !== undefined && source.closedAt <= at
+    const torches = torchesAt(replay, source, n, at, closed)
     byId.set(source.id, {
       card: {
         id: source.id, x: source.x, y: source.y, size: source.size,
         ...(source.kind ? { kind: source.kind } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
         ...(source.rails ? { rails: source.rails } : {}), ...(source.fromEye ? { fromEye: true as const } : {}),
-        ...(closed ? { closed: true } : {}),
+        ...(closed ? { closed: true } : {}), ...(torches.length ? { torches } : {}),
         cells, finished: false,
       },
       opened: Array(count).fill(null),
@@ -200,7 +211,8 @@ export function cardsBuilder(replay: Replay) {
       }
       const burned = (source.burned ?? []).filter(([, , when]) => when <= at)
       const closed = source.closedAt !== undefined && source.closedAt <= at
-      const key = `${low}|${burned.length}|${closed ? 1 : 0}`
+      const torches = torchesAt(replay, source, n, at, closed)
+      const key = `${low}|${burned.length}|${closed ? 1 : 0}|${torches.length}`
       const before = kept.get(source.id)
       if (before && before.key === key) {
         out.set(source.id, before)
@@ -219,7 +231,7 @@ export function cardsBuilder(replay: Replay) {
         id: source.id, x: source.x, y: source.y, size: source.size,
         ...(source.kind ? { kind: source.kind } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
         ...(source.rails ? { rails: source.rails } : {}), ...(source.fromEye ? { fromEye: true as const } : {}),
-        ...(closed ? { closed: true } : {}),
+        ...(closed ? { closed: true } : {}), ...(torches.length ? { torches } : {}),
         cells, finished: false,
       }
       card.finished = finishedOf(card, cells)

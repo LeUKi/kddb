@@ -3,7 +3,10 @@
 // 监守者什么时候关了这张卡。进行中只有公开的；结束后（ended）加每张卡的底牌、每一挖手上变了多少
 // （a）和挖完手上多少（p，含末影箱）、种子。每挖的 log:<seq> 从 v3 第一天就有，所以以前的局都能放。
 
-import { budgetLeft } from "../shared/rules.mjs";
+import { budgetLeft, publicTorches } from "../shared/rules.mjs";
+
+/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2：火把 */
+export const REPLAY_FORMAT = 2;
 
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */
@@ -65,6 +68,13 @@ export function replayOf(game, logs, players) {
       card.opened.forEach((cell, index) => {
         if (cell?.burn) burned.push([index, card.deck[index], cell.at]);
       });
+      // 火把（大家都看得见）：第 2 版插下就定了，全给（卡关了也给，导播台按时刻画）；第 1 版的颜色随挖开的变，
+      // 只给最后亮着的。t 是什么时候插的（2026-12-03 起才有），没有的导播台只在最新一挖画
+      const torches = [
+        ...(card.torches ?? []).filter((torch) => torch.level !== undefined)
+          .map((torch) => ({ at: torch.at, level: torch.level, name: torch.name, v: 2, ...(torch.t ? { t: torch.t } : {}) })),
+        ...publicTorches(card).filter((torch) => !("v" in torch)),
+      ];
       // 以前的深暗之域（wardenAt）关卡时没记时刻：算在这张卡最后一挖
       const closedAt = card.wokeBy?.at ?? (card.closed ? lastAt.get(card.id) : undefined);
       return {
@@ -76,6 +86,7 @@ export function replayOf(game, logs, players) {
         born: born.get(card.id) ?? 0,
         ...(burned.length > 0 ? { burned } : {}),
         ...(closedAt !== undefined ? { closedAt } : {}),
+        ...(torches.length > 0 ? { torches } : {}),
         ...(ended ? { deck: card.deck } : {}),
       };
     }),

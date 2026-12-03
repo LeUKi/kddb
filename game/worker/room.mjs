@@ -9,7 +9,7 @@ import {
   newPlayer, privatePlayer, publicCard, publicGame, publicNoise, publicTorches, rulesOf, summaryOf, topWith, totalOf, useItem,
 } from "../shared/rules.mjs";
 import { BOT_BASE, BOT_COUNT, pickCell } from "./bots.mjs";
-import { replayOf } from "./replay.mjs";
+import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
 
 /**
  * @typedef {{
@@ -133,20 +133,23 @@ export class MineRoom {
 
   /**
    * 导播台的整局（JSON 文本）。进行中每次现拼（只有公开的）；结束后拼一次，加上底牌、每挖加减多少和种子，
-   * 存进 replay:final（太大就只留在内存），之后都给这一份。
+   * 存进 replay:final:<格式>（太大就只留在内存），之后都给这一份；格式变了重拼。
    */
   async replay(/** @type {Info} */ info) {
     const game = await this.gameFor(info);
     const ended = info.status !== "active" || game.over;
     if (!ended) return JSON.stringify(replayOf(game, await this.logList(), null));
     if (this.finalReplay) return this.finalReplay;
-    const kept = /** @type {string|undefined} */ (await this.storage.get("replay:final"));
+    const key = `replay:final:${REPLAY_FORMAT}`;
+    const kept = /** @type {string|undefined} */ (await this.storage.get(key));
     if (kept) return (this.finalReplay = kept);
     const players = await this.storage.list({ prefix: "player:" });
     const byUid = new Map([...players.values()].map((player) => [/** @type {Player} */ (player).uid, /** @type {Player} */ (player)]));
     for (const [uid, player] of this.players) byUid.set(uid, player);
     const text = JSON.stringify(replayOf(game, await this.logList(), byUid));
-    if (text.length < REPLAY_KEEP_MAX) await this.storage.put({ "replay:final": text });
+    if (text.length < REPLAY_KEEP_MAX) await this.storage.put({ [key]: text });
+    // 以前格式的那份不要了
+    await this.storage.delete(["replay:final", ...Array.from({ length: REPLAY_FORMAT - 1 }, (_, i) => `replay:final:${i + 1}`)]);
     this.finalReplay = text;
     return text;
   }

@@ -1118,7 +1118,8 @@ describe("新局的道具（docs/V3_ITEMS.md §3）", () => {
     assert.ok(useItem(g, p, { item: "torch", cardId: 1, index: 18, now: later() }).ok); // 12、13、17、18：一个 TNT
     assert.ok(useItem(g, p, { item: "torch", cardId: 1, index: 24, now: later() }).ok); // 没有危险
     assert.equal(p.items.torch, 1);
-    assert.deepEqual(publicTorches(card), [{ at: 6, level: 2, name: "小明" }, { at: 18, level: 1, name: "小明" }, { at: 24, level: 0, name: "小明" }]);
+    // t：什么时候插的（导播台用）
+    assert.deepEqual(publicTorches(card).map(({ t, ...torch }) => (assert.equal(typeof t, "number"), torch)), [{ at: 6, level: 2, name: "小明" }, { at: 18, level: 1, name: "小明" }, { at: 24, level: 0, name: "小明" }]);
     assert.deepEqual(publicCard(card).torches, publicTorches(card));
     for (const index of [0, 1]) dig(g, p, { cardId: 1, index, now: later() });
     assert.equal(torchAt(card, 6).level, 1);

@@ -18,7 +18,7 @@ export const BIOME_NAMES: Record<Biome, string> = { end: '末地宝藏', trial: 
  * 1 黄（1–2 个）、2 红（3–4 个），按没挖开的算。第 2 版（2）：插在 at 那一格（挖开的）上，照 3×3，level
  * 0 绿、1 黄（1–2 个）、2 橙（3–4 个）、3 红（5 个以上），挖开的也算，插下就定了；游戏站给的带 v: 2。
  */
-export interface Torch { at: number; level: 0 | 1 | 2 | 3; name: string; v?: 2 }
+export interface Torch { at: number; level: 0 | 1 | 2 | 3; name: string; v?: 2; /** 什么时候插的（导播台用，2026-12-03 起才有） */ t?: number }
 /** 附魔镐的形状 */
 export type Shape = 'h' | 'v' | 'x'
 

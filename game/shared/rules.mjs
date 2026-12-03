@@ -61,7 +61,8 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  * 插在卡上的火把。第 1 版（items: 1）：at 是那个角右下的格子，颜色按没挖开的算、会变、四格挖开就灭。
  * 第 2 版（items: 2，§9）：at 是插着的那一格（挖开的），照亮以它为中心的 3×3，level 插下时定下（挖开的
  * 危险也算，之后不变），一直亮着。
- * @typedef {{ at: number, uid: number, name: string, level?: number }} Torch
+ * 导播台（docs/V3_ITEMS.md §26）：t 是什么时候插的（2026-12-03 起才记）。
+ * @typedef {{ at: number, uid: number, name: string, level?: number, t?: number }} Torch
  */
 /**
  * 新局的卡另有：fixed（固定格子）、vaults（宝库还能开几次）、torches（插过的火把，灭了的也留着）、
@@ -1396,9 +1397,12 @@ const TORCH_WORDS_2 = ["绿色：周围 9 格里没有危险", "黄色：周围 
  */
 export function publicTorches(/** @type {Card} */ card) {
   return (card.torches ?? []).filter((torch) => torchLit(card, torch.at))
-    .map((torch) => (torch.level === undefined
-      ? { at: torch.at, level: torchLevel(card, torch.at), name: torch.name }
-      : { at: torch.at, level: torch.level, name: torch.name, v: 2 }));
+    .map((torch) => ({
+      ...(torch.level === undefined
+        ? { at: torch.at, level: torchLevel(card, torch.at), name: torch.name }
+        : { at: torch.at, level: torch.level, name: torch.name, v: /** @type {2} */ (2) }),
+      ...(torch.t ? { t: torch.t } : {}),
+    }));
 }
 
 /**
@@ -1471,7 +1475,7 @@ function itemEffect(
           return { ok: false, message: "周围的格子都挖开了，插火把没有用" };
         const level = torchLevel2(card, index);
         bag.torch -= 1;
-        (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name, level });
+        (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name, level, t: now });
         return { ok: true, card, text: `火把插好了，大家都看得见。它是${TORCH_WORDS_2[level]}（挖开的也算）` };
       }
       if (Math.floor(index / card.size) < 1 || index % card.size < 1) return { ok: false, message: "火把要插在卡内部四格相交的地方" };
@@ -1479,7 +1483,7 @@ function itemEffect(
       if ((card.torches ?? []).some((torch) => torch.at === index)) return { ok: false, message: "这个角已经插了火把" };
       if (!torchLit(card, index)) return { ok: false, message: "这个角的四格都挖开了，插火把没有用" };
       bag.torch -= 1;
-      (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name });
+      (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name, t: now });
       return { ok: true, card, text: `火把插好了，大家都看得见。它是${TORCH_WORDS[torchLevel(card, index)]}` };
     }
     case "table": {

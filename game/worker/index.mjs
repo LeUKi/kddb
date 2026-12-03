@@ -15,6 +15,7 @@ import { pageFrom } from "./page.mjs";
 import { BOT_BASE, BOT_DIGS_MAX, botKeyValid } from "./bots.mjs";
 import { PresenceRoom, SWEEP_QUIET_MS } from "./presence.mjs";
 import { LivePushes } from "./push.mjs";
+import { REPLAY_FORMAT } from "./replay.mjs";
 import { MineRoom, RoomError } from "./room.mjs";
 import { inScope, outOfScope } from "./scope.mjs";
 
@@ -87,8 +88,8 @@ export default {
     // 导播台：不带票据来要的、已经结束的局，边缘缓存里有就不进房间（大家同时打开一个链接时）
     const shared = url.pathname === "/v3/api/replay" && request.method === "GET" && !request.headers.has("Authorization") && typeof caches !== "undefined";
     if (shared) {
-      // c=2：2026-12-03 起回答多了 x-hb-origin，换个键不用以前缓存的
-      const key = new Request(`${url.origin}/v3/api/replay?hb=${hongbao}&c=2`);
+      // 键里带整份的格式：格式变了（多了火把这些）不用以前缓存的
+      const key = new Request(`${url.origin}/v3/api/replay?hb=${hongbao}&c=${REPLAY_FORMAT}`);
       const hit = await caches.default.match(key);
       if (hit) return withCors(request, env, hit);
       const response = await stub.fetch(request);

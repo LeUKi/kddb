@@ -150,3 +150,22 @@ test('奖池跟着时间轴：新局每挖记了的是准的；以前结束的�
   assert.ok(data.poolCurve(old, s2).line.startsWith('M'))
   assert.equal(data.poolCurve(running, s3), null)
 })
+
+test('火把：记了时刻的到那时才插上；没记时刻的只在最新一挖；卡关了不画；推送来的整张卡换上它的火把', () => {
+  const replay = replayOf([dig(1, 1, 1, 0, 'emerald'), dig(2, 2, 1, 1, 'emerald'), dig(3, 3, 1, 2, 'emerald')], {
+    cards: [{ id: 1, x: 0, y: 0, size: 5, born: 0, torches: [{ at: 0, level: 1, name: '老周', v: 2, t: T0 + 2500 }, { at: 1, level: 0, name: 'kiko', v: 2 }] }],
+  })
+  const torchesAt = n => (data.cardsAt(replay, n).get(1).card.torches ?? []).map(torch => torch.at)
+  assert.deepEqual(torchesAt(2), [])
+  assert.deepEqual(torchesAt(3), [0, 1])
+  const build = data.cardsBuilder(replay)
+  assert.deepEqual((build(2).get(1).card.torches ?? []).map(torch => torch.at), [])
+  assert.deepEqual(build(3).get(1).card.torches.map(torch => torch.at), [0, 1])
+  // 推送：插了一个新的
+  assert.equal(source.acceptCard(replay, { type: 'card', card: { id: 1, torches: [{ at: 0, level: 1, name: '老周', v: 2, t: T0 + 2500 }, { at: 4, level: 3, name: 'momo', v: 2, t: T0 + 9000 }] }, left: 7000 }), true)
+  assert.equal(replay.left, 7000)
+  assert.deepEqual(data.cardsBuilder(replay)(3).get(1).card.torches.map(torch => torch.at), [0, 4])
+  // 卡关了不画
+  replay.cards[0].closedAt = T0 + 2600
+  assert.equal(data.cardsAt(replay, 3).get(1).card.torches, undefined)
+})
