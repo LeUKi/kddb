@@ -77,7 +77,23 @@ test('精彩：单独的钻石不算；连着被炸、刚中大奖就被炸、�
   assert.deepEqual(data.highlightsOf(replay, 4, money).map(item => item.title), ['连着被炸'])
 })
 
-test('结束后：一挖亏最多、一挖赚最多、盾牌挡下一大笔；苹果按加减多少看出有没有翻倍', () => {
+test('精彩每种只留最极端的 10 条：越长越前；开了特殊区块不算', () => {
+  const digs = []
+  let s = 0
+  // 15 个人各连着炸 3～7 挖（每人放在自己的卡格子上，格子随便），再有一个人挖到末影之眼开了末地宝藏
+  for (let u = 1; u <= 15; u++) for (let k = 0; k < 3 + (u % 5); k++) digs.push(dig(++s, u, 1, s % 25, 'tnt'))
+  digs.push(dig(++s, 99, 1, 0, 'eye'))
+  const replay = replayOf(digs, { cards: [{ id: 1, x: 0, y: 0, size: 5, born: 0 }, { id: 2, x: 1, y: 0, size: 3, kind: 'end', born: s }] })
+  replay.names = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [i + 1, `p${i + 1}`]))
+  const list = data.highlightsOf(replay, replay.digs.length, money)
+  assert.equal(list.length, 10)
+  assert.ok(list.every(item => item.title === '连着被炸'))
+  // 连着 7 挖的 3 个人、6 挖的 3 个、5 挖的 3 个都在，4 挖的只剩 1 个（一样长时先来的）
+  const lengths = list.map(item => Number(item.sub.match(/连着 (\d+) 挖/)[1])).sort((a, b) => b - a)
+  assert.deepEqual(lengths, [7, 7, 7, 6, 6, 6, 5, 5, 5, 4])
+})
+
+test('结束后：一挖亏最多（和别的一条说的是同一挖时不单列）、一挖赚最多、盾牌挡下一大笔；苹果按加减多少看出有没有翻倍', () => {
   const replay = replayOf([
     dig(1, 1, 1, 0, 'emerald', { a: 10, p: 10 }), dig(2, 1, 1, 1, 'apple', { a: 10, p: 20 }), dig(3, 1, 1, 2, 'tnt', { a: -5, p: 15 }),
     dig(4, 2, 1, 3, 'diamond', { a: 50, p: 50 }), dig(5, 2, 1, 4, 'emerald', { a: 10, p: 60 }),
@@ -88,8 +104,8 @@ test('结束后：一挖亏最多、一挖赚最多、盾牌挡下一大笔；�
   assert.equal(data.textOf(replay.digs[6]), '用盾牌挡住了 TNT')
   const titles = data.highlightsOf(replay, replay.digs.length, money).map(item => `${item.seq} ${item.title} ${item.sub}`)
   assert.deepEqual(titles, [
+    // 一挖亏最多正是这一下：不再单列
     '2 刚中大奖就被炸 老周 附魔金苹果刚翻倍，下一挖踩中了 TNT（−0.05）',
-    '3 一挖亏最多 老周 踩中了 TNT，−0.05',
     '6 一挖赚最多 momo 附魔金苹果让奖励翻倍，+3.00',
     '7 盾牌挡下一大笔 momo 用盾牌挡住了 TNT，少亏 1.50',
   ])

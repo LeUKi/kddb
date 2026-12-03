@@ -2,7 +2,7 @@
 // 和按时间轴上第几挖拼出来的地图、精彩、玩家、下载的文件。纯函数，页面和测试共用。
 import { finishedOf } from '../live'
 import type { Biome, Kind, PublicCard, RailShape, Rules, Stats } from '../types'
-import { BIOME_NAMES, KIND_NAMES } from '../types'
+import { KIND_NAMES } from '../types'
 
 /** 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 道具、x 动态里那句话；结束后 a 加减多少、p 挖完手上多少、b 盾牌挡住了 */
 export interface ReplayDig { s: number; u: number; c: number; i: number; k: Kind; t: number; v?: string; x?: string; a?: number; p?: number; b?: 1 }
@@ -185,70 +185,112 @@ export interface Highlight { seq: number; uid: number; icon: Kind | 'warden'; to
 const signed = (cents: number, money: (cents: number) => string) => cents > 0 ? `+${money(cents)}` : cents < 0 ? `−${money(-cents)}` : '0'
 const boomWords = (dig: ReplayDig) => dig.k === 'tnt' ? '踩中了 TNT' : '引爆了末影水晶'
 
+/** 每种精彩最多列几条（最极端的那几条，§26：你定的 10） */
+export const HIGHLIGHTS_EACH = 10
+
+/** 按分数从大到小比（分数是几个数，前面的先比） */
+function byScore(a: { score: number[]; seq: number }, b: { score: number[]; seq: number }) {
+  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
+    const diff = (b.score[i] ?? 0) - (a.score[i] ?? 0)
+    if (diff) return diff
+  }
+  return a.seq - b.seq
+}
+
 /**
- * 精彩（§26）：只挑有故事的，单独挖到钻石不算；条数不限，同一挖只列一次（留更要紧的那条），按时间排。
- * 结束后才有的三条要看每挖加减多少。
+ * 精彩（§26）：只挑有故事的，单独挖到钻石、开了特殊区块都不算。每种只留最极端的 10 条，同一挖只列一次，
+ * 按时间排。几种：
+ * - 连着被炸：每人最长的一段连着炸（盾牌挡住的不算）；连着 3 挖以上，或者连着 4 挖里炸 3 次。越长越前，一样长看亏得多。
+ * - 连中大奖：每人最长的一段连着中大奖（钻石，或附魔金苹果让奖励翻倍）；连着 2 挖以上，或者连着 3 挖里中 2 次。
+ * - 刚中大奖就被炸：大奖的下一挖就炸了，每一次都算；亏得越多越前（进行中看不到亏多少：末影水晶在前）。
+ * - 监守者醒了：被抢走得越多越前。
+ * - 结束后另有一挖亏最多、盾牌挡下一大笔（比一颗钻石还多的里面最大的）、一挖赚最多，各一条。
  */
 export function highlightsOf(replay: Replay, n: number, money: (cents: number) => string): Highlight[] {
   const digs = replay.digs.slice(0, n)
   const name = (uid: number) => replay.names[uid] ?? String(uid)
-  const found: (Highlight & { rank: number })[] = []
-  const add = (dig: ReplayDig, rank: number, tone: Tone, title: string, sub: string, icon: Highlight['icon'] = dig.k) =>
-    found.push({ seq: dig.s, uid: dig.u, icon, tone, title, sub, rank })
+  const lost = (dig: ReplayDig) => (dig.a !== undefined && dig.a < 0 ? -dig.a : 0)
+  const gained = (dig: ReplayDig) => (dig.a !== undefined && dig.a > 0 ? dig.a : 0)
+  /** covers：这一条说到的那几挖（同一挖已经在别的一条里说过，就不再单列） */
+  type Found = Highlight & { score: number[]; covers: number[] }
+  const make = (dig: ReplayDig, tone: Tone, title: string, sub: string, score: number[], covers: number[] = [dig.s], icon: Highlight['icon'] = dig.k): Found =>
+    ({ seq: dig.s, uid: dig.u, icon, tone, title, sub, score, covers })
   const mine = new Map<number, ReplayDig[]>()
   for (const dig of digs) {
     const list = mine.get(dig.u)
     if (list) list.push(dig)
     else mine.set(dig.u, [dig])
   }
-  for (const [uid, list] of mine) {
-    // 连着被炸：自己连着 4 挖里炸了 3 次以上
-    for (let i = 0; i < list.length; i++) {
-      const run = list.slice(i, i + 4)
-      const hits = run.filter(boomed)
-      if (boomed(run[0]) && hits.length >= 3) {
-        add(run[0], 90, 'bad', '连着被炸', `${name(uid)} 连着 ${run.indexOf(hits[hits.length - 1]) + 1} 挖，炸了 ${hits.length} 次`)
-        break
+
+  /** 一个人最长的一段连着 hit 的；没有连着 minRun 挖的，看 window 挖里有没有 need 次 */
+  const longest = (list: ReplayDig[], hit: (dig: ReplayDig) => boolean, minRun: number, window: number, need: number, weight: (dig: ReplayDig) => number) => {
+    let best: { start: number; length: number; hits: number; sum: number } | null = null
+    for (let i = 0; i < list.length;) {
+      if (!hit(list[i])) {
+        i += 1
+        continue
       }
+      let j = i
+      let sum = 0
+      while (j < list.length && hit(list[j])) sum += weight(list[j++])
+      if (!best || j - i > best.length || (j - i === best.length && sum > best.sum)) best = { start: i, length: j - i, hits: j - i, sum }
+      i = j
     }
-    // 刚中大奖就被炸：大奖的下一挖就炸了
+    if (best && best.length >= minRun) return best
+    for (let i = 0; i < list.length; i++) {
+      const run = list.slice(i, i + window)
+      const hits = run.filter(hit)
+      if (hit(run[0]) && hits.length >= need) return { start: i, length: run.indexOf(hits[hits.length - 1]) + 1, hits: hits.length, sum: hits.reduce((total, dig) => total + weight(dig), 0) }
+    }
+    return null
+  }
+
+  const streakBoom: Found[] = []
+  const streakBig: Found[] = []
+  const bigBoom: Found[] = []
+  for (const [uid, list] of mine) {
+    const booms = longest(list, boomed, 3, 4, 3, lost)
+    if (booms) {
+      const all = booms.hits === booms.length
+      streakBoom.push(make(list[booms.start], 'bad', '连着被炸',
+        `${name(uid)} ${all ? `连着 ${booms.length} 挖都炸了` : `连着 ${booms.length} 挖，炸了 ${booms.hits} 次`}${booms.sum ? `（${signed(-booms.sum, money)}）` : ''}`,
+        [booms.hits, all ? 1 : 0, booms.sum], list.slice(booms.start, booms.start + booms.length).map(dig => dig.s)))
+    }
+    const bigs = longest(list, bigOf, 2, 3, 2, gained)
+    if (bigs) {
+      const all = bigs.hits === bigs.length
+      const run = list.slice(bigs.start, bigs.start + bigs.length).filter(bigOf)
+      streakBig.push(make(list[bigs.start], 'good', '连中大奖',
+        `${name(uid)} ${all ? `连着 ${bigs.length} 挖都是${run.every(dig => dig.k === 'diamond') ? '钻石' : '大奖'}` : `连着 ${bigs.length} 挖，中了 ${bigs.hits} 次大奖`}${bigs.sum ? `（${signed(bigs.sum, money)}）` : ''}`,
+        [bigs.hits, all ? 1 : 0, bigs.sum], list.slice(bigs.start, bigs.start + bigs.length).map(dig => dig.s)))
+    }
     for (let i = 0; i + 1 < list.length; i++) {
       const [a, b] = [list[i], list[i + 1]]
-      if (bigOf(a) && boomed(b)) {
-        add(a, 85, 'bad', '刚中大奖就被炸', `${name(uid)} ${a.k === 'diamond' ? '挖到钻石' : '附魔金苹果刚翻倍'}，下一挖${boomWords(b)}${b.a ? `（${signed(b.a, money)}）` : ''}`)
-        break
-      }
-    }
-    // 连中大奖：自己连着 3 挖里中了 2 次以上
-    for (let i = 0; i < list.length; i++) {
-      const run = list.slice(i, i + 3)
-      const bigs = run.filter(bigOf)
-      if (bigOf(run[0]) && bigs.length >= 2) {
-        const last = run.indexOf(bigs[bigs.length - 1])
-        add(run[0], 80, 'good', '连中大奖', bigs.length === last + 1
-          ? `${name(uid)} 连着 ${bigs.length} 挖都是${bigs.every(dig => dig.k === 'diamond') ? '钻石' : '大奖'}`
-          : `${name(uid)} 连着 ${last + 1} 挖，中了 ${bigs.length} 次大奖`)
-        break
-      }
+      if (bigOf(a) && boomed(b))
+        bigBoom.push(make(a, 'bad', '刚中大奖就被炸', `${name(uid)} ${a.k === 'diamond' ? '挖到钻石' : '附魔金苹果刚翻倍'}，下一挖${boomWords(b)}${b.a ? `（${signed(b.a, money)}）` : ''}`,
+          [lost(b), b.k === 'crystal' ? 1 : 0], [a.s, b.s]))
     }
   }
+  const wardens: Found[] = []
   const { at } = cursorOf(replay, n)
   for (const card of replay.cards) {
     if (card.closedAt === undefined || card.closedAt > at) continue
-    // 吵醒监守者的那一挖：这张卡上在那一刻（或之前最近）的一挖
-    const waker = [...digs].reverse().find(dig => dig.c === card.id && dig.t <= card.closedAt!)
-    if (waker) add(waker, 100, 'bad', '监守者醒了', `${name(waker.u)} 吵醒了监守者，第 ${card.id} 张卡关了${waker.a ? `（${signed(waker.a, money)}）` : ''}`, 'warden')
+    // 吵醒监守者的那一挖：这张卡上在那一刻（或之前最近）的一挖；被抢走多少：结束后看加减，进行中看动态那句话
+    let waker: ReplayDig | undefined
+    for (let i = digs.length - 1; i >= 0; i--) if (digs[i].c === card.id && digs[i].t <= card.closedAt) {
+      waker = digs[i]
+      break
+    }
+    if (!waker) continue
+    const said = Number(waker.x?.match(/抢走一半（-([\d.]+)）/)?.[1] ?? 0)
+    wardens.push(make(waker, 'bad', '监守者醒了', `${name(waker.u)} 吵醒了监守者，第 ${card.id} 张卡关了${waker.a ? `（${signed(waker.a, money)}）` : ''}`, [lost(waker) || said], [waker.s], 'warden'))
   }
-  for (const card of replay.cards) {
-    if (!card.kind || card.kind === 'mine' || card.kind === 'trial') continue
-    const opener = digs.find(dig => dig.s === card.born && dig.k === 'eye')
-    if (opener) add(opener, 50, 'gold', `${BIOME_NAMES[card.kind]}开了`, `${name(opener.u)} 挖到了末影之眼`)
-  }
+  const singles: Found[] = []
   if (replay.over && digs.some(dig => dig.a !== undefined)) {
     const priced = digs.filter(dig => dig.a !== undefined)
     const worst = priced.reduce((a, b) => (b.a! < a.a! ? b : a))
     const best = priced.reduce((a, b) => (b.a! > a.a! ? b : a))
-    if (worst.a! < 0) add(worst, 70, 'bad', '一挖亏最多', `${name(worst.u)} ${textOf(worst).split('，')[0]}，${signed(worst.a!, money)}`)
+    if (worst.a! < 0) singles.push(make(worst, 'bad', '一挖亏最多', `${name(worst.u)} ${textOf(worst).split('，')[0]}，${signed(worst.a!, money)}`, []))
     // 盾牌挡下一大笔：挡下时手上的分按炸掉的比例算，比一颗钻石还多的里面最大的
     const diamond = (replay.rules.smallReward ?? 0) * (replay.rules.bigMultiplier ?? 0)
     let shield: { dig: ReplayDig; saved: number } | null = null
@@ -258,12 +300,23 @@ export function highlightsOf(replay: Replay, n: number, money: (cents: number) =
       const saved = Math.floor((dig.p * percent) / 100)
       if (saved > diamond && (!shield || saved > shield.saved)) shield = { dig, saved }
     }
-    if (shield) add(shield.dig, 60, 'good', '盾牌挡下一大笔', `${name(shield.dig.u)} ${textOf(shield.dig)}，少亏 ${money(shield.saved)}`)
-    if (best.a! > 0) add(best, 55, 'good', '一挖赚最多', `${name(best.u)} ${textOf(best).split('，')[0]}，${signed(best.a!, money)}`)
+    if (shield) singles.push(make(shield.dig, 'good', '盾牌挡下一大笔', `${name(shield.dig.u)} ${textOf(shield.dig)}，少亏 ${money(shield.saved)}`, []))
+    if (best.a! > 0) singles.push(make(best, 'good', '一挖赚最多', `${name(best.u)} ${textOf(best).split('，')[0]}，${signed(best.a!, money)}`, []))
   }
-  found.sort((a, b) => b.rank - a.rank || a.seq - b.seq)
-  const seen = new Set<number>()
-  return found.filter(item => !seen.has(item.seq) && seen.add(item.seq)).sort((a, b) => a.seq - b.seq).map(({ rank: _rank, ...item }) => item)
+  // 同一挖只列一次（先来的那种留下：监守者、连着被炸、刚中大奖就被炸、连中大奖）；结束后的单项说的那一挖
+  // 已经在哪一条里说过（比如一挖亏最多正是刚中大奖就被炸的那一下），就不再单列
+  const heads = new Set<number>()
+  const told = new Set<number>()
+  const out: Highlight[] = []
+  for (const group of [wardens, streakBoom, bigBoom, streakBig, singles]) {
+    for (const { score: _score, covers, ...item } of group.sort(byScore).slice(0, HIGHLIGHTS_EACH)) {
+      if (group === singles ? covers.some(seq => told.has(seq)) : heads.has(item.seq)) continue
+      heads.add(item.seq)
+      for (const seq of covers) told.add(seq)
+      out.push(item)
+    }
+  }
+  return out.sort((a, b) => a.seq - b.seq)
 }
 
 /** 下载的文件（读得懂的键名）：结束后多每格的底牌、每挖加减多少、种子。 */
