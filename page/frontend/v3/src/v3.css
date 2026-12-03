@@ -31,6 +31,9 @@ body { overflow: hidden; overscroll-behavior: none; }
 .claim-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .claim-confirm-actions button { padding: 8px 16px; color: var(--ink); background: #242d34; border: 1px solid #56636b; border-radius: 8px; }
 .claim-confirm-actions .is-primary { color: #1b1408; font-weight: 650; background: linear-gradient(#f1c57f, #d79b4f); border: 0; box-shadow: 0 2px 0 #8a5d2a; }
+/* 导播台（docs/V3_ITEMS.md §26）：顶栏的入口，和右边两个圆按钮一样高；收益卡标题行里一个 */
+.director-button { height: 32px; padding: 0 11px; color: var(--ink); font-size: 13px; white-space: nowrap; background: #242d34; border: 1px solid #56636b; border-radius: 16px; }
+.summary-director { flex: 0 0 auto; margin-left: auto; padding: 3px 10px; color: var(--ink); font-size: 12px; white-space: nowrap; background: #242d34; border: 1px solid #56636b; border-radius: 14px; }
 .rules-button { width: 32px; height: 32px; color: var(--ink); background: #242d34; border: 1px solid #56636b; border-radius: 50%; }
 /* 声音开关：关掉时喇叭旁边是叉，开着时是声波 */
 .sound-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--ink); background: #242d34; border: 1px solid #56636b; border-radius: 50%; }

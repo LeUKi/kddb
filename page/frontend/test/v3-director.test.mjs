@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+
+// 导播台（v3/src/director/，docs/V3_ITEMS.md §26）：按第几挖拼地图、挑精彩、接推送。
+let server
+let data
+let source
+before(async () => {
+  server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: 'custom', logLevel: 'silent' })
+  data = await server.ssrLoadModule('/v3/src/director/data.ts')
+  source = await server.ssrLoadModule('/v3/src/director/source.ts')
+})
+after(() => server?.close())
+
+const T0 = Date.parse('2026-12-03T20:00:00+08:00')
+const money = cents => (cents / 100).toFixed(2)
+const rules = { difficulty: 'normal', smallReward: 10, tntPercent: 25, initialChances: 7, appleCap: 0, totemBonus: 3, bigMultiplier: 5 }
+
+/** 一局：第 1 张卡 5×5，第 3 挖挖到珍珠长出第 2 张 */
+function replayOf(digs, extra = {}) {
+  return {
+    v: 1, over: false, seq: digs.at(-1)?.s ?? 0, rules, pool: 10000, left: 9000, openedAt: T0, deadlineAt: null,
+    stats: { digs: digs.length, players: 4, claimed: 0, claimedPoints: 0 },
+    names: { 1: '老周', 2: 'kiko', 3: 'momo', 4: '阿土' },
+    cards: [{ id: 1, x: 0, y: 0, size: 5, born: 0 }, { id: 2, x: 1, y: 0, size: 5, born: 3, burned: [[7, 'emerald', T0 + 4500]], closedAt: T0 + 9000 }],
+    digs, ...extra,
+  }
+}
+const dig = (s, u, c, i, k, more = {}) => ({ s, u, c, i, k, t: T0 + s * 1000, ...more })
+
+test('第几挖时的地图：长出来以后才有那张卡；格子按挖的先后开；岩浆、监守者按时刻', () => {
+  const replay = replayOf([dig(1, 1, 1, 0, 'emerald'), dig(2, 2, 1, 1, 'tnt'), dig(3, 3, 1, 2, 'pearl'), dig(4, 4, 2, 0, 'emerald'), dig(5, 1, 2, 1, 'diamond'), dig(9, 2, 2, 2, 'emerald')])
+  assert.deepEqual([...data.cardsAt(replay, 2).keys()], [1])
+  const at3 = data.cardsAt(replay, 3)
+  assert.deepEqual([...at3.keys()], [1, 2])
+  assert.equal(at3.get(1).card.cells[2].kind, 'pearl')
+  assert.equal(at3.get(1).card.cells[3], null)
+  assert.equal(at3.get(2).card.cells[7], null)
+  const at5 = data.cardsAt(replay, 5)
+  assert.equal(at5.get(2).card.cells[7].burn, 1)
+  assert.equal(at5.get(2).opened[1].u, 1)
+  assert.equal(at5.get(2).card.closed, undefined)
+  assert.equal(data.cardsAt(replay, 6).get(2).card.closed, true)
+})
+
+test('精彩：单独的钻石不算；连着被炸、刚中大奖就被炸、连中大奖、监守者醒了；同一挖只列一次', () => {
+  const replay = replayOf([
+    dig(1, 1, 1, 0, 'tnt'), dig(2, 1, 1, 1, 'tnt'), dig(3, 1, 1, 2, 'emerald'), dig(4, 1, 1, 3, 'tnt'),
+    dig(5, 2, 1, 4, 'diamond'), dig(6, 2, 1, 5, 'tnt'),
+    dig(7, 3, 1, 6, 'diamond'), dig(8, 3, 1, 7, 'diamond'),
+    dig(9, 4, 2, 0, 'diamond'),
+    // 盾牌挡住的不算炸
+    dig(10, 4, 1, 8, 'tnt', { x: '用盾牌挡住了 TNT' }), dig(11, 4, 1, 9, 'tnt', { x: '用盾牌挡住了 TNT' }), dig(12, 4, 1, 10, 'tnt'),
+  ])
+  const list = data.highlightsOf(replay, replay.digs.length, money)
+  assert.deepEqual(list.map(item => [item.seq, item.title]), [[1, '连着被炸'], [5, '刚中大奖就被炸'], [7, '连中大奖'], [9, '监守者醒了']])
+  assert.equal(list[0].sub, '老周 连着 4 挖，炸了 3 次')
+  assert.equal(list[2].sub, 'momo 连着 2 挖都是钻石')
+  // 还没放到的不算
+  assert.deepEqual(data.highlightsOf(replay, 4, money).map(item => item.title), ['连着被炸'])
+})
+
+test('结束后：一挖亏最多、一挖赚最多、盾牌挡下一大笔；苹果按加减多少看出有没有翻倍', () => {
+  const replay = replayOf([
+    dig(1, 1, 1, 0, 'emerald', { a: 10, p: 10 }), dig(2, 1, 1, 1, 'apple', { a: 10, p: 20 }), dig(3, 1, 1, 2, 'tnt', { a: -5, p: 15 }),
+    dig(4, 2, 1, 3, 'diamond', { a: 50, p: 50 }), dig(5, 2, 1, 4, 'emerald', { a: 10, p: 60 }),
+    dig(6, 3, 1, 5, 'apple', { a: 300, p: 600 }), dig(7, 3, 1, 6, 'tnt', { a: 0, p: 600, b: 1 }),
+  ], { over: true, cards: [{ id: 1, x: 0, y: 0, size: 5, born: 0 }] })
+  assert.equal(data.bigOf(replay.digs[1]), true)
+  assert.equal(data.bigOf(replay.digs[5]), true)
+  assert.equal(data.textOf(replay.digs[6]), '用盾牌挡住了 TNT')
+  const titles = data.highlightsOf(replay, replay.digs.length, money).map(item => `${item.seq} ${item.title} ${item.sub}`)
+  assert.deepEqual(titles, [
+    '2 刚中大奖就被炸 老周 附魔金苹果刚翻倍，下一挖踩中了 TNT（−0.05）',
+    '3 一挖亏最多 老周 踩中了 TNT，−0.05',
+    '6 一挖赚最多 momo 附魔金苹果让奖励翻倍，+3.00',
+    '7 盾牌挡下一大笔 momo 用盾牌挡住了 TNT，少亏 1.50',
+  ])
+  const people = data.playersAt(replay, replay.digs.length)
+  assert.deepEqual(people.map(player => [player.name, player.points]), [['momo', 600], ['kiko', 60], ['老周', 15]])
+  const file = data.exportOf(replay, 'hb1')
+  assert.equal(file.digs[2].cell, 'A3')
+  assert.equal(file.digs[2].amount, -5)
+})
+
+test('推送：接着的放上，长出的卡记第几挖，接不上的要重新要整局，旧的不要', () => {
+  const replay = replayOf([dig(1, 1, 1, 0, 'emerald')])
+  const cell = (seq, more = {}) => ({ type: 'cell', seq, cardId: 1, index: seq, cell: { kind: 'pearl', uid: 3, name: 'momo', at: T0 + seq * 1000 }, newCard: null, text: '末影珍珠长出了一张新卡', left: 8000, over: false, stats: replay.stats, ...more })
+  assert.equal(source.acceptCell(replay, cell(1)), 'skip')
+  assert.equal(source.acceptCell(replay, cell(3)), 'gap')
+  assert.equal(source.acceptCell(replay, cell(2, { newCard: { id: 3, x: 0, y: 1, size: 6, cells: [], finished: false } })), 'ok')
+  assert.deepEqual(replay.digs.at(-1), { s: 2, u: 3, c: 1, i: 2, k: 'pearl', t: T0 + 2000, x: '末影珍珠长出了一张新卡' })
+  assert.deepEqual(replay.cards.at(-1), { id: 3, x: 0, y: 1, size: 6, born: 2 })
+  assert.equal(replay.left, 8000)
+  assert.equal(source.acceptCell(replay, cell(3, { over: true })), 'ok')
+  assert.equal(replay.over, true)
+})

@@ -8,7 +8,7 @@ import type { Point } from './chart'
 import { barsOf, CHART, chartOf, colorOf, legendOf, picksOf, pointAt, pointWords, statsOf } from './chart'
 import { factsOf, quipOf } from './quips'
 import { Avatar, OwnerTag } from './Owner'
-import { hongbaoAtom, loadSummary, settledAtom, uidAtom, viewerAtom } from './state'
+import { hongbaoAtom, loadSummary, openDirector, settledAtom, uidAtom, viewerAtom } from './state'
 import type { Summary } from './types'
 import { KIND_NAMES, money } from './types'
 
@@ -67,6 +67,7 @@ export function SummaryCard({ reason, onClose }: { reason: 'button' | 'end'; onC
       initial={{ opacity: 0, y: 18, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 320, damping: 28 }}>
       <header className="summary-head">
         <span className="summary-brand"><ItemIcon kind="pickaxe" size={16} />{hongbao?.title ? (hongbao.title.includes('矿洞夺宝') ? hongbao.title : `矿洞夺宝 · ${hongbao.title}`) : '矿洞夺宝'}</span>
+        <button type="button" className="summary-director" onClick={openDirector}>导播台 ↗</button>
         <button type="button" className="summary-close" onClick={onClose} aria-label="关闭">×</button>
       </header>
       <h2>{ended ? '这一局结束了' : '我的收益'}</h2>

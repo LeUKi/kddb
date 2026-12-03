@@ -75,6 +75,7 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   fixed?: Record<string, FixedKind>, vaults?: Record<string, number>, torches?: Torch[],
  *   wardenAt?: number, closed?: boolean, rails?: Record<string, import('./layouts.mjs').RailShape>,
  *   fromEye?: true, noise?: number, noiseAt?: number, wokeBy?: { uid: number, name: string, amount: number, at: number },
+ *   born?: number,
  * }} Card
  */
 /** @typedef {{ cardId: number, index: number, kind: Kind }} Peek */
@@ -688,6 +689,8 @@ export function newEndCard(/** @type {Game} */ game, /** @type {number} */ id, /
 function addCard(/** @type {Game} */ game, /** @type {number} */ x, /** @type {number} */ y, end = false, /** @type {Biome|null} */ biome = null) {
   const card = end ? newEndCard(game, game.nextCardId, x, y) : newCard(game, game.nextCardId, x, y, biome);
   if (end && biome === null && game.rules.items && (game.rules.special ?? 0) >= 2) card.fromEye = true;
+  // 导播台（docs/V3_ITEMS.md §26）：第几挖长出来的（长卡都在挖的时候、序号加一之前），第一张不写
+  if (card.id > 1) card.born = game.seq + 1;
   game.cards[card.id] = card;
   game.slots[slotKey(x, y)] = card.id;
   game.nextCardId += 1;

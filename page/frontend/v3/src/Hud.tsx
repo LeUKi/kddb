@@ -3,7 +3,7 @@ import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 
 import { memo, useEffect, useRef, useState } from 'react'
 import { ItemIcon } from '../../src/ItemIcon'
 import { mutedAtom, play, setMuted } from './sound'
-import { blockedAtom, chestNoteAtom, claim, claimingAtom, creeperShownAtom, digIntervalAtom, heldAtom, focusRequestAtom, gameAtom, hongbaoAtom, jpTargetAtom, itemsVersionAtom, meAtom, readyAtAtom, settledAtom, slowUntilAtom, summaryOpenAtom, totalOf } from './state'
+import { blockedAtom, chestNoteAtom, claim, claimingAtom, creeperShownAtom, digIntervalAtom, heldAtom, focusRequestAtom, gameAtom, hongbaoAtom, jpTargetAtom, itemsVersionAtom, meAtom, openDirector, readyAtAtom, settledAtom, slowUntilAtom, summaryOpenAtom, totalOf } from './state'
 import { madeWords, outOfPicks } from './items'
 import { money, unitsOf } from './types'
 import { crystalPercent, eyeStatus, openSpecial } from './eye'
@@ -113,6 +113,7 @@ export function TopBar({ onRules }: { onRules: () => void }) {
           {claiming === 'working' ? '正在领取' : claimed || claiming === 'filled' ? '重新提交' : empty && blocked ? '没有奖励' : blocked ? '领取' : '见好就收'}
         </button>}
     </div>
+    <button type="button" className="director-button" onClick={openDirector} title="导播台：在新标签页看整局、回放">导播台</button>
     <SoundButton />
     <button type="button" className="rules-button" onClick={onRules} aria-label="怎么玩">?</button>
     {confirming ? <ClaimConfirm points={totalOf(me)} chest={chest} unit={unit}

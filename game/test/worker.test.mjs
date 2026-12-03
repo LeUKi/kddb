@@ -10,6 +10,7 @@ import { EMOTE_GAP_MS, FLUSH_MS, FOLLOW_MAX, PresenceRoom, SLOT_PX, STALE_MS, SW
 import { readFileSync } from "node:fs";
 import { BOT_BASE, botKeyValid } from "../worker/bots.mjs";
 import { newCard } from "../shared/rules.mjs";
+import { amountsOf, bornOf } from "../worker/replay.mjs";
 
 const SITE = "http://127.0.0.1:8730";
 const PAGE = "http://127.0.0.1:8787";
@@ -136,7 +137,7 @@ describe("一局", () => {
     assert.equal(broadcast?.type, "dig");
     assert.equal(broadcast?.seq, 1);
     assert.ok(storage.map.has("player:10001"));
-    assert.deepEqual(storage.map.get("log:000000001"), { uid: 10001, cardId: 1, index: 0, at: NOW });
+    assert.deepEqual(storage.map.get("log:000000001"), { uid: 10001, cardId: 1, index: 0, at: NOW, text: /** @type {any} */ (broadcast).feed.text });
     assert.ok(!JSON.stringify(broadcast).includes("peeks"));
     assert.ok(!JSON.stringify(broadcast).includes("deck"));
   });
@@ -322,7 +323,8 @@ describe("道具和区块（docs/V3_ITEMS.md §4）", () => {
       assert.equal(v1.seq, updates[k].seq);
       assert.equal(v2, updates[k]);
     });
-    assert.deepEqual(storage.map.get("log:000000002"), { uid: 10001, cardId: 1, index: 7, at: NOW + 2000, via: "pick-x" });
+    assert.deepEqual(storage.map.get("log:000000002"), { uid: 10001, cardId: 1, index: 7, at: NOW + 2000, via: "pick-x", text: /** @type {any} */ (storage.map.get("log:000000002")).text });
+    assert.equal(typeof /** @type {any} */ (storage.map.get("log:000000002")).text, "string");
     assert.equal(/** @type {any} */ (storage.map.get("player:10001")).items.pick.x, 0);
     assert.equal(/** @type {any} */ (storage.map.get("game")).seq, 5);
     const missed = await one.since(info, 10002, "xiaohong", 1, NOW + 3000);
@@ -582,6 +584,86 @@ describe("余量提示（docs/V3_ITEMS.md §25）", () => {
       const dug = await room.dig({ ...info, params }, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW, { compact: true });
       assert.equal(cardLeft(dug.broadcast), true);
     }
+  });
+});
+
+describe("导播台（docs/V3_ITEMS.md §26）", () => {
+  const big = { ...info, params: { boardSpec: "5", smallReward: 1, initialChances: 2 } };
+  const botRoom = async (/** @type {number} */ count) => {
+    const storage = memory();
+    const room = new MineRoom(storage, tools);
+    let n = 0;
+    await room.botDigs(big, count, NOW, () => ((n = (n * 9301 + 49297) % 233280) / 233280));
+    return { storage, room };
+  };
+  it("进行中：只有公开的（每一挖谁、哪格、挖出什么、时刻），没有底牌、加减多少和种子；长出来的卡记着第几挖长的", async () => {
+    const { storage, room } = await botRoom(120);
+    assert.equal(await room.ended(big), false);
+    const replay = JSON.parse(await room.replay(big));
+    assert.equal(replay.over, false);
+    assert.equal(replay.digs.length, 120);
+    replay.digs.forEach((/** @type {any} */ dig, /** @type {number} */ i) => {
+      assert.equal(dig.s, i + 1);
+      assert.equal(dig.k, /** @type {any} */ (storage.map.get(`card:${dig.c}`)).deck[dig.i]);
+      assert.equal(typeof replay.names[dig.u], "string");
+      assert.equal(dig.a, undefined);
+    });
+    assert.equal(replay.seed, undefined);
+    assert.ok(replay.cards.length > 1);
+    for (const card of replay.cards) {
+      assert.equal(card.deck, undefined);
+      if (card.id === 1) assert.equal(card.born, 0);
+      else {
+        assert.ok(card.born >= 1 && card.born <= 120, `card ${card.id} born ${card.born}`);
+        const first = replay.digs.find((/** @type {any} */ dig) => dig.c === card.id);
+        if (first) assert.ok(first.s > card.born);
+      }
+    }
+    // 之后挖的跟着加进内存那一份，不用重读
+    await room.botDigs(big, 5, NOW + 1000, () => 0.5);
+    assert.equal(JSON.parse(await room.replay(big)).digs.length, 125);
+  });
+  it("结束后：谁都能看，带底牌、每挖加减多少（对上逐格记录）、种子；拼一次存起来", async () => {
+    const { storage, room } = await botRoom(120);
+    const ended = { ...big, status: /** @type {const} */ ("ended") };
+    assert.equal(await room.ended(ended), true);
+    const text = await room.replay(ended);
+    const replay = JSON.parse(text);
+    assert.equal(replay.over, true);
+    assert.equal(replay.seed, "room-seed");
+    for (const card of replay.cards) assert.deepEqual(card.deck, /** @type {any} */ (storage.map.get(`card:${card.id}`)).deck);
+    /** @type {Map<number, any[]>} */
+    const mine = new Map();
+    for (const dig of replay.digs) mine.set(dig.u, [...(mine.get(dig.u) ?? []), dig]);
+    for (const [uid, list] of mine) {
+      list.forEach((dig, i) => {
+        assert.equal(typeof dig.a, "number");
+        if (i > 0) assert.equal(list[i - 1].p + dig.a, dig.p);
+      });
+      const player = /** @type {any} */ (storage.map.get(`player:${uid}`));
+      assert.equal(list.at(-1).p, player.points + (player.chest ?? 0));
+    }
+    assert.equal(storage.map.get("replay:final"), text);
+    // 存起来以后不再重拼（每挖的记录没了也照样给）
+    for (const key of [...storage.map.keys()]) if (key.startsWith("log:")) storage.map.delete(key);
+    assert.equal(await new MineRoom(storage, tools).replay(ended), text);
+  });
+  it("以前的局没记第几挖长的：按挖到珍珠、末影之眼的先后配，配不上的算在它第一次被挖", () => {
+    const cards = /** @type {any[]} */ ([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);
+    const digs = /** @type {any[]} */ ([{ s: 3, k: "pearl" }, { s: 7, k: "eye" }]);
+    const born = bornOf(cards, digs, new Map([[2, 5], [3, 9], [4, 12]]), 20);
+    assert.deepEqual([...born], [[1, 0], [2, 3], [3, 7], [4, 12], [5, 20]]);
+  });
+  it("每挖加减多少：中毒算进那一挖，监守者算进刚才那一挖；逐格记录对不上的人整个不写", () => {
+    const digs = /** @type {any[]} */ ([
+      { s: 1, u: 1, k: "emerald" }, { s: 2, u: 2, k: "emerald" }, { s: 3, u: 1, k: "tnt" },
+    ]);
+    const players = /** @type {Map<number, any>} */ (new Map([
+      [1, { trail: [{ k: "poison", a: -1, p: 9 }, { k: "emerald", a: 10, p: 19 }, { k: "tnt", a: -5, p: 14 }, { k: "warden", a: -7, p: 7 }, { k: "creeper", a: -1, p: 6 }] }],
+      [2, { trail: [{ k: "diamond", a: 50, p: 50 }] }],
+    ]));
+    amountsOf(digs, players);
+    assert.deepEqual(digs.map((dig) => [dig.a, dig.p]), [[9, 19], [undefined, undefined], [-12, 7]]);
   });
 });
 

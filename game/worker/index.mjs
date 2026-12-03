@@ -31,6 +31,9 @@ const INFO_TTL_MS = 30_000;
 /** 过了 30 秒、还不到 5 分钟的红包信息：先用着，后台去读新的（挖的人不等红包站） */
 const INFO_STALE_MS = 5 * 60_000;
 
+/** 结束后的导播台整份在边缘缓存多久（秒）；它不会再变，缓存过期只是再问一次房间 */
+const REPLAY_CACHE_S = 3600;
+
 const json = (/** @type {unknown} */ body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -52,8 +55,8 @@ function withCors(request, env, response) {
 }
 
 export default {
-  /** @param {Request} request @param {Env} env */
-  async fetch(request, env) {
+  /** @param {Request} request @param {Env} env @param {ExecutionContext} [ctx] */
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/v3") return Response.redirect(`${url.origin}/v3/${url.search}`, 301);
     if (url.pathname === "/v3/") return pageFrom(await env.ASSETS.fetch(request), env.HB_ORIGIN);
@@ -81,6 +84,16 @@ export default {
       }
     }
     const stub = env.MINE.get(env.MINE.idFromName(hongbao), { locationHint: "apac" });
+    // 导播台：不带票据来要的、已经结束的局，边缘缓存里有就不进房间（大家同时打开一个链接时）
+    const shared = url.pathname === "/v3/api/replay" && request.method === "GET" && !request.headers.has("Authorization") && typeof caches !== "undefined";
+    if (shared) {
+      const key = new Request(`${url.origin}/v3/api/replay?hb=${hongbao}`);
+      const hit = await caches.default.match(key);
+      if (hit) return withCors(request, env, hit);
+      const response = await stub.fetch(request);
+      if (response.ok && response.headers.get("x-replay-ended") === "1") ctx?.waitUntil(caches.default.put(key, response.clone()));
+      return withCors(request, env, response);
+    }
     const response = await stub.fetch(request);
     return response.status === 101 ? response : withCors(request, env, response);
   },
@@ -246,6 +259,21 @@ export class MineObject extends DurableObject {
         const { pushes, ...out } = await this.room.botDigs(await this.info(hongbao), count, Date.now());
         for (const [broadcast, cell] of pushes) this.pushes.push(broadcast, cell);
         return json(out);
+      }
+
+      // 导播台（docs/V3_ITEMS.md §26）：结束后谁都能看（外层放进边缘缓存）；进行中要游戏里交过来的票据
+      if (route === "GET /replay") {
+        const info = await this.info(hongbao);
+        const ended = await this.room.ended(info);
+        if (!ended && !(await this.ticketOf(request.headers.get("Authorization"), hongbao)))
+          return json({ message: "这一局还在进行，请从游戏里打开导播台", ticket: true }, 401);
+        return new Response(await this.room.replay(info), {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": ended ? `public, max-age=${REPLAY_CACHE_S}` : "no-store",
+            ...(ended ? { "x-replay-ended": "1" } : {}),
+          },
+        });
       }
 
       const who = await this.ticketOf(request.headers.get("Authorization"), hongbao);

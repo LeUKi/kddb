@@ -1,7 +1,7 @@
 // 一个红包一局（docs/V3_MAP.md §7）：地图、每人的分和机会、预算、动态。
 // Durable Object 里只有一份，挖和领都在这里排队，不会两个人挖到同一格。
 // 存储按键分开：game（不含卡的整局）、card:<id>、player:<uid>、log:<seq>（每一挖，
-// 用来重放核对）、nonce:<nonce>（用过的 nonce）。存储接口是 Durable Object 的
+// 用来重放核对；2026-12-03 起带动态里那句公开的话 text，导播台用）、nonce:<nonce>（用过的 nonce）。存储接口是 Durable Object 的
 // storage 那几个方法，测试里用一个 Map 顶替。
 
 import {
@@ -9,6 +9,7 @@ import {
   newPlayer, privatePlayer, publicCard, publicGame, publicNoise, publicTorches, rulesOf, summaryOf, topWith, totalOf, useItem,
 } from "../shared/rules.mjs";
 import { BOT_BASE, BOT_COUNT, pickCell } from "./bots.mjs";
+import { replayOf } from "./replay.mjs";
 
 /**
  * @typedef {{
@@ -51,6 +52,8 @@ import { BOT_BASE, BOT_COUNT, pickCell } from "./bots.mjs";
  */
 /** 内存里留最近这么多条第 2 版推送，网页漏了几条时按序号补（GET /since），不用重读整局。 */
 export const RECENT_LIMIT = 2000;
+/** 结束后的导播台整份比这个短才存（Durable Object 一个值最多 2 MB，留点余量）。 */
+export const REPLAY_KEEP_MAX = 1_800_000;
 
 export class RoomError extends Error {
   constructor(/** @type {number} */ status, /** @type {string} */ message) {
@@ -96,6 +99,56 @@ export class MineRoom {
   constructor(storage, tools) {
     this.storage = storage;
     this.tools = tools;
+  }
+
+  /**
+   * 导播台（docs/V3_ITEMS.md §26）：每一挖（log:），第一次要时读一遍，之后存的时候跟着往后加；
+   * finalReplay 是结束后算好的整份（也存在 replay:final），之后都给它。
+   * @type {import("./replay.mjs").Log[]|null}
+   */
+  logs = null;
+  /** @type {string|null} */
+  finalReplay = null;
+
+  async logList() {
+    if (this.logs) return this.logs;
+    const all = await this.storage.list({ prefix: "log:" });
+    this.logs = [...all].map(([key, value]) => ({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) }))
+      .sort((a, b) => a.seq - b.seq);
+    return this.logs;
+  }
+
+  /** 存下的里面有 log: 的，读过一遍以后跟着加进内存那一份。 */
+  noteLogs(/** @type {Record<string, unknown>} */ entries) {
+    if (!this.logs) return;
+    for (const [key, value] of Object.entries(entries))
+      if (key.startsWith("log:")) this.logs.push({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) });
+  }
+
+  /** 这一局对导播台算不算结束了：红包不在进行中，或者奖池分完了。 */
+  async ended(/** @type {Info} */ info) {
+    const game = await this.gameFor(info);
+    return info.status !== "active" || game.over;
+  }
+
+  /**
+   * 导播台的整局（JSON 文本）。进行中每次现拼（只有公开的）；结束后拼一次，加上底牌、每挖加减多少和种子，
+   * 存进 replay:final（太大就只留在内存），之后都给这一份。
+   */
+  async replay(/** @type {Info} */ info) {
+    const game = await this.gameFor(info);
+    const ended = info.status !== "active" || game.over;
+    if (!ended) return JSON.stringify(replayOf(game, await this.logList(), null));
+    if (this.finalReplay) return this.finalReplay;
+    const kept = /** @type {string|undefined} */ (await this.storage.get("replay:final"));
+    if (kept) return (this.finalReplay = kept);
+    const players = await this.storage.list({ prefix: "player:" });
+    const byUid = new Map([...players.values()].map((player) => [/** @type {Player} */ (player).uid, /** @type {Player} */ (player)]));
+    for (const [uid, player] of this.players) byUid.set(uid, player);
+    const text = JSON.stringify(replayOf(game, await this.logList(), byUid));
+    if (text.length < REPLAY_KEEP_MAX) await this.storage.put({ "replay:final": text });
+    this.finalReplay = text;
+    return text;
   }
 
   async load() {
@@ -186,6 +239,7 @@ export class MineRoom {
 
   /** 存一个人（和同一次要存的别的）：手上有分的第 2 版局记进 hold:，不再有分时删掉，并确保有闹钟。 */
   async save(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Record<string, unknown>} */ entries, /** @type {number} */ now) {
+    this.noteLogs(entries);
     if ((game.rules.items ?? 0) < 2) {
       await this.storage.put(entries);
       return;
@@ -347,7 +401,7 @@ export class MineRoom {
       game: meta,
       [`card:${at.cardId}`]: cards[at.cardId],
       [`player:${uid}`]: player,
-      [`log:${String(game.seq).padStart(9, "0")}`]: { uid, cardId: at.cardId, index: at.index, at: now },
+      [`log:${String(game.seq).padStart(9, "0")}`]: { uid, cardId: at.cardId, index: at.index, at: now, text: out.feed.text },
     };
     if (out.newCard) entries[`card:${out.newCard.id}`] = out.newCard;
     await this.save(game, player, entries, now);
@@ -438,7 +492,7 @@ export class MineRoom {
       /** @type {CellMessage[]} */
       const updates = [];
       for (const each of cells) {
-        entries[`log:${String(each.feed.seq).padStart(9, "0")}`] = { uid, cardId: each.result.cardId, index: each.result.index, at: now, via: at.item };
+        entries[`log:${String(each.feed.seq).padStart(9, "0")}`] = { uid, cardId: each.result.cardId, index: each.result.index, at: now, via: at.item, text: each.feed.text };
         if (each.newCard) entries[`card:${each.newCard.id}`] = each.newCard;
         const { broadcast, cell } = this.publish(game, player, each, each);
         pushes.push([broadcast, cell]);

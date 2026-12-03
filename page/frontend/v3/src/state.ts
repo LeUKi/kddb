@@ -105,6 +105,32 @@ let autoClaimed = false
 /** 结束时的弹窗每次打开网页只弹一次 */
 let endShown = false
 
+/**
+ * 导播台（docs/V3_ITEMS.md §26）：新标签页打开 director.html。它好了向这里要这一局的票据（只认同源、
+ * 这个红包），票据不进地址；快过期的先换一张。
+ */
+let directorAnswering = false
+export function openDirector() {
+  const hongbao = store.get(hongbaoAtom)
+  if (!hongbao) return
+  const url = new URL('director.html', document.baseURI)
+  url.searchParams.set('hb', hongbao.id)
+  window.open(url.href, '_blank')
+  if (directorAnswering) return
+  directorAnswering = true
+  window.addEventListener('message', event => {
+    const data = event.data as { type?: unknown; hb?: unknown } | null
+    const id = store.get(hongbaoAtom)?.id
+    if (event.origin !== window.location.origin || data?.type !== 'kddb-director-ticket' || !id || data.hb !== id || !event.source) return
+    const source = event.source as Window
+    const reply = (ticket: string | null) => source.postMessage({ type: 'kddb-ticket', hb: id, ticket }, window.location.origin)
+    const current = api
+    if (!current) return reply(null)
+    if (current.ticket && Date.now() - current.ticketAt < 100 * 60_000) return reply(current.ticket)
+    current.hello().then(() => reply(current.ticket), () => reply(null))
+  })
+}
+
 /** 收益卡的数据（打开时才要）。 */
 export function loadSummary() {
   if (!api) return Promise.reject(new Error('还没连上矿洞'))

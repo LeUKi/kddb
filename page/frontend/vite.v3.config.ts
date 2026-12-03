@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
 // 矿洞夺宝 v3 的网页（docs/V3_MAP.md §6）。两份构建：
@@ -19,6 +20,13 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       sourcemap: false,
       rollupOptions: {
+        // 游戏站上两页：游戏（index.html）和导播台（director.html，docs/V3_ITEMS.md §26）；开发包只要游戏
+        input: kit
+          ? fileURLToPath(new URL('./v3/index.html', import.meta.url))
+          : {
+            main: fileURLToPath(new URL('./v3/index.html', import.meta.url)),
+            director: fileURLToPath(new URL('./v3/director.html', import.meta.url)),
+          },
         onwarn(warning, warn) {
           if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return
           warn(warning)
