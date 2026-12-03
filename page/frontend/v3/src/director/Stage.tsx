@@ -6,8 +6,8 @@ import { CARD_BORDER, CARD_PX, PAD, SLOT_PX } from '../camera'
 import { cellRect, drawCard, ICONS, image, whenImages } from '../thumb'
 import { BIOME_NAMES } from '../types'
 import type { PublicCard } from '../types'
-import { boomed, cardsAt, textOf } from './data'
-import type { Replay, ReplayDig } from './data'
+import { boomed, cardsBuilder, textOf } from './data'
+import type { CardAt, Replay, ReplayDig } from './data'
 
 export type Focus = { kind: 'fit' } | { kind: 'card'; id: number } | { kind: 'follow' } | { kind: 'free' }
 interface Cam { x: number; y: number; scale: number }
@@ -77,7 +77,11 @@ class Engine {
   cache = new Map<number, { key: string; px: number; canvas: HTMLCanvasElement }>()
   effects: { cardId: number; index: number; boom: boolean; start: number }[] = []
   live: { el: HTMLDivElement; cardId: number; index: number; start: number }[] = []
-  cards: ReturnType<typeof cardsAt> = new Map()
+  cards = new Map<number, CardAt>()
+  /** 按卡拼地图的（整局变了重建） */
+  build: ((n: number) => Map<number, CardAt>) | null = null
+  builtFor: Replay | null = null
+  builtVersion = -1
   /** 镜头上一次对准的（换了才动镜头，不然拖过的会被拉回去） */
   aimed = ''
   pointers = new Map<number, { x: number; y: number }>()
@@ -122,8 +126,13 @@ class Engine {
 
   /** 数据或镜头的要求变了：重拼地图，必要时动镜头，画一帧。 */
   update(instant = false) {
-    const { replay, n } = this.props()
-    this.cards = cardsAt(replay, n)
+    const { replay, n, version } = this.props()
+    if (!this.build || this.builtFor !== replay || this.builtVersion !== version) {
+      this.build = cardsBuilder(replay)
+      this.builtFor = replay
+      this.builtVersion = version
+    }
+    this.cards = this.build(n)
     this.aim(instant)
     this.request()
   }
@@ -218,7 +227,8 @@ class Engine {
     this.frame = 0
     let busy = false
     if (this.to && this.from) {
-      const t = Math.min(1, (now - this.moveStart) / CAMERA_MS)
+      // 这一帧的时刻可能比定下镜头的那一刻还早一点：小于 0 的算 0（不然缩放会算成负的）
+      const t = Math.min(1, Math.max(0, (now - this.moveStart) / CAMERA_MS))
       const ease = 1 - (1 - t) ** 3
       this.cam = {
         x: this.from.x + (this.to.x - this.from.x) * ease,
@@ -242,16 +252,16 @@ class Engine {
     }
     const lastSeq = replay.digs[n - 1]?.s ?? -1
     const deckOf = new Map(replay.cards.map(card => [card.id, card.deck]))
-    for (const { card, opened } of this.cards.values()) {
+    for (const { card, opened, key } of this.cards.values()) {
       const { left, top, size, scale } = this.place(card)
       if (left > this.width || top > this.height || left + size < 0 || top + size < 0) continue
       drawn.add(card.id)
       // 卡：屏幕上大于 200 像素直接画，小的画进缓存的小画布再贴（几百张卡时省得每帧都画格子）
+      if (!(size > 0)) continue
       if (size > 200) {
         if (!drawCard(context, card, left, top, scale)) missing = true
       } else {
         const px = Math.max(48, Math.min(256, 2 ** Math.ceil(Math.log2(size * this.dpr))))
-        const key = `${opened.filter(Boolean).length}|${card.cells.filter(cell => cell?.burn).length}|${card.closed ? 1 : 0}`
         let kept = this.cache.get(card.id)
         if (!kept || kept.key !== key || kept.px !== px) {
           const surface = kept?.px === px ? kept.canvas : document.createElement('canvas')
@@ -284,13 +294,14 @@ class Engine {
         // 结束后：没挖开的格子里是什么，淡淡地画出来
         if (!cell && reveal && deck && !card.fixed?.[index] && side >= 8) {
           const kind = deck[index]
-          const img = image(ICONS[kind === 'totem' ? 'pickaxe' : kind] ?? '')
+          const path = ICONS[kind === 'totem' ? 'pickaxe' : kind]
+          const img = path ? image(path) : null
           if (img) {
             context.globalAlpha = 0.45
             const icon = side * 0.56
             context.drawImage(img, x + (side - icon) / 2, y + (side - icon) / 2, icon, icon)
             context.globalAlpha = 1
-          } else missing = true
+          } else if (path) missing = true
         }
         if (!dig) return
         if (follow !== null) {

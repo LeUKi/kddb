@@ -14,7 +14,7 @@ const SPEEDS = [1, 10, 60] as const
 /** 两挖之间的空档最多停这么久（秒），没人挖的时候不干等 */
 const GAP_MAX_S = 1.5
 /** 动态里最多列这么多条（更早的拖时间轴看） */
-const FEED_MAX = 200
+const FEED_MAX = 120
 const TONE_COLOR: Record<Highlight['tone'], string> = { bad: 'var(--d-boom)', good: 'var(--d-gem)', gold: 'var(--d-gold)' }
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
@@ -54,8 +54,11 @@ export function Director() {
     const data = replayRef.current
     if (!data) return
     const dig = data.digs[next - 1]
+    const forward = next > nRef.current
+    nRef.current = next
     setN(next)
-    if (dig && next === nRef.current + 1) {
+    // 一次走了好几挖（60× 时一帧里可能好几挖）：只闪最后那一挖
+    if (dig && forward) {
       const notable = boomed(dig) || bigOf(dig) || !!dig.x?.includes('监守者') || dig.k === 'eye'
       setStepped({ dig, bubble: followRef.current !== null ? dig.u === followRef.current : speedRef.current < 60 || notable, id: Date.now() })
     }
@@ -134,16 +137,46 @@ export function Director() {
     }
   }, [hongbao, stepTo])
 
-  // 播放：按两挖之间真实的时间差除以倍速走，空档最多停 1.5 秒
+  // 播放：跟着屏幕刷新走。虚拟时钟按真实时间乘倍速往前走，过了几挖就一次走几挖（60× 时一帧里常有好几挖），
+  // 页面每帧最多更新一次；两挖之间的空档最多停 1.5 秒。数据打开时已经全在手上，不等请求
   useEffect(() => {
-    if (!playing || !replay || n >= len) return
-    const gap = n === 0 ? 0.4 : Math.min((replay.digs[n].t - replay.digs[n - 1].t) / 1000 / speed, GAP_MAX_S)
-    const timer = setTimeout(() => {
-      stepTo(n + 1)
-      if (replay.over && n + 1 >= len) setPlaying(false)
-    }, gap * 1000)
-    return () => clearTimeout(timer)
-  }, [playing, n, len, speed, replay, stepTo, version])
+    if (!playing) return
+    let frame = 0
+    let last = performance.now()
+    let cursor = nRef.current
+    let time = replayRef.current?.digs[cursor - 1]?.t ?? replayRef.current?.openedAt ?? 0
+    const tick = (now: number) => {
+      const data = replayRef.current
+      if (!data) return
+      const dt = Math.max(0, now - last)
+      last = now
+      // 别处改了第几挖（拖时间轴、点精彩、实时来了一挖）：从那里接着放
+      if (nRef.current !== cursor) {
+        cursor = nRef.current
+        time = data.digs[cursor - 1]?.t ?? data.openedAt
+      }
+      const total = data.digs.length
+      if (cursor >= total) {
+        if (data.over) return setPlaying(false)
+        // 实时：在最新那一挖等下一挖
+        time = data.digs[total - 1]?.t ?? time
+        frame = requestAnimationFrame(tick)
+        return
+      }
+      time += dt * speedRef.current
+      const wait = GAP_MAX_S * 1000 * speedRef.current
+      if (data.digs[cursor].t - time > wait) time = data.digs[cursor].t - wait
+      let next = cursor
+      while (next < total && data.digs[next].t <= time) next += 1
+      if (next !== cursor) {
+        cursor = next
+        stepTo(next)
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [playing, stepTo])
 
   const goTo = useCallback((next: number) => {
     setPlaying(false)
@@ -157,6 +190,47 @@ export function Director() {
   }, [])
 
   const highlights = useMemo(() => replay ? highlightsOf(replay, len, money) : [], [replay, len, version, money])
+
+  // 几万挖的局：按序号查第几挖、他的每一挖、时间轴刻度、精彩列表，只在整局变了（或跟的人变了）时重算
+  const seqIndex = useMemo(() => new Map((replayRef.current?.digs ?? []).map((dig, index) => [dig.s, index + 1])), [version])
+  // 第 n 挖时有几个人挖过（每人第一挖的位置排好，二分数）；下拉里的人按整局挖了多少排；每张卡多大
+  const firstDigs = useMemo(() => {
+    const seen = new Set<number>()
+    const list: number[] = []
+    ;(replayRef.current?.digs ?? []).forEach((dig, index) => {
+      if (!seen.has(dig.u)) {
+        seen.add(dig.u)
+        list.push(index)
+      }
+    })
+    return list
+  }, [version])
+  const everyone = useMemo(() => replayRef.current ? playersAt(replayRef.current, replayRef.current.digs.length).sort((a, b) => b.digs - a.digs) : [], [version])
+  const cardSize = useMemo(() => new Map((replayRef.current?.cards ?? []).map(card => [card.id, card.size])), [version])
+  const mineAll = useMemo(() => follow !== null ? (replayRef.current?.digs ?? []).filter(dig => dig.u === follow) : [], [follow, version])
+  const ticks = useMemo(() => {
+    const total = Math.max(len, 1)
+    const left = (seq: number) => `${(((seqIndex.get(seq) ?? 0) - 0.5) / total) * 100}%`
+    return <>
+      {highlights.map(item => <i key={`${item.seq}-${item.title}`} className="d-tick" style={{ left: left(item.seq), background: TONE_COLOR[item.tone] }} />)}
+      {mineAll.map(dig => <i key={dig.s} className="d-tick is-mine" style={{ left: left(dig.s) }} />)}
+    </>
+  }, [highlights, mineAll, seqIndex, len])
+  const highlightList = useMemo(() => highlights.map(item => {
+    const index = seqIndex.get(item.seq) ?? 0
+    return <button key={`${item.seq}-${item.title}`} type="button" className="d-hl" onClick={() => {
+      // 镜头跟着那个人，从他前两挖开始放
+      const digs = replayRef.current?.digs ?? []
+      const before = digs.slice(0, index - 1).filter(dig => dig.u === item.uid).slice(-2)[0]
+      followPlayer(item.uid)
+      setN(before ? (seqIndex.get(before.s) ?? 1) - 1 : Math.max(0, index - 3))
+      setPlaying(true)
+    }}>
+      {item.icon === 'warden' ? <ItemIcon kind="sculk" size={24} /> : <ItemIcon kind={item.icon} size={24} />}
+      <span><b>{item.title}</b><span>{item.sub}</span></span>
+      <span className="d-meta">第 {item.seq} 挖<br />{clock.format(replayRef.current?.digs[index - 1]?.t ?? 0)}</span>
+    </button>
+  }), [highlights, seqIndex, followPlayer])
 
   // 键盘：空格播放、暂停；跟着谁时 ← → 是他的上一挖、下一挖，Esc 不跟了
   const mineRef = useRef<{ prev?: number; next?: number }>({})
@@ -183,17 +257,24 @@ export function Director() {
 
   const { at } = cursorOf(replay, n)
   const atLive = !replay.over && n === len
-  const people = playersAt(replay, n)
+  let playerCount = 0
+  for (let low = 0, high = firstDigs.length; low < high;) {
+    const mid = (low + high) >> 1
+    if (firstDigs[mid] < n) low = playerCount = mid + 1
+    else high = mid
+  }
+  // 玩家表要数到第 n 挖，只在开着那一栏时算
+  const people = tab === 'people' ? playersAt(replay, n) : []
   const behind = replay.over ? 0 : len - n
   const followName = follow !== null ? replay.names[follow] ?? String(follow) : ''
-  const mine = follow !== null ? replay.digs.filter(dig => dig.u === follow) : []
+  const mine = mineAll
   const upto = mine.filter((_, index) => mine[index].s <= (replay.digs[n - 1]?.s ?? 0))
   const current = upto.at(-1)
-  mineRef.current = { prev: upto.length >= 2 ? replay.digs.indexOf(upto[upto.length - 2]) + 1 : undefined, next: (() => {
+  const indexOfSeq = (seq: number) => seqIndex.get(seq) ?? 0
+  mineRef.current = { prev: upto.length >= 2 ? indexOfSeq(upto[upto.length - 2].s) : undefined, next: (() => {
     const next = mine.find(dig => dig.s > (replay.digs[n - 1]?.s ?? 0))
-    return next ? replay.digs.indexOf(next) + 1 : undefined
+    return next ? indexOfSeq(next.s) : undefined
   })() }
-  const indexOfSeq = (seq: number) => replay.digs.findIndex(dig => dig.s === seq) + 1
 
   const download = () => {
     const blob = new Blob([JSON.stringify(exportOf(replay, hongbao), null, 1)], { type: 'application/json' })
@@ -204,15 +285,18 @@ export function Director() {
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
   }
 
-  const feed = replay.digs.slice(0, n).filter(dig => follow === null || dig.u === follow)
-  const shownFeed = feed.slice(-FEED_MAX).reverse()
+  // 动态：从第 n 挖往回取最近的几条（不把整局切一遍）
+  const shownFeed: ReplayDig[] = []
+  const pool = follow === null ? replay.digs : upto
+  for (let i = (follow === null ? n : upto.length) - 1; i >= 0 && shownFeed.length < FEED_MAX; i--) shownFeed.push(pool[i])
+  const feedCount = follow === null ? n : upto.length
 
   return <main className="d-page">
     <section className="d-console">
       <header className="d-top">
         <div className="d-title"><b>矿洞夺宝 · 导播台</b><span>{replay.over ? '这一局结束了，地址可以直接转发' : '这一局还在进行'}</span></div>
         <span className={`d-pill${atLive ? ' is-live' : ''}`}>{replay.over ? '已结束' : atLive ? '实时' : '回看中'}</span>
-        <span className="d-stats">已挖 {n} 格 · {people.length} 人 · 奖池还剩 {money(replay.left)}</span>
+        <span className="d-stats">已挖 {n} 格 · {playerCount} 人 · 奖池还剩 {money(replay.left)}</span>
         <button type="button" className="d-btn" onClick={download}>下载数据</button>
       </header>
       <div className="d-body">
@@ -220,15 +304,23 @@ export function Director() {
           <Stage replay={replay} n={n} version={version} reveal={replay.over && reveal} follow={follow} focus={focus} stepped={stepped}
             bottomSpace={follow !== null ? 118 : 0} onFocus={setFocus} onFollow={followPlayer} />
           <div className="d-tools">
-            <label className="d-check d-pick">镜头跟着
+            <div className="d-check d-pick"><span>镜头跟着</span>
               <select value={follow ?? ''} onChange={event => followPlayer(event.target.value ? Number(event.target.value) : null)} aria-label="镜头跟着谁">
                 <option value="">不跟人</option>
-                {[...people].sort((a, b) => b.digs - a.digs).map(player => <option key={player.uid} value={player.uid}>{player.name}</option>)}
+                {everyone.map(player => <option key={player.uid} value={player.uid}>{player.name}</option>)}
               </select>
-            </label>
+              {/* 跟着人时旁边一个 ×：不用再打开下拉选“不跟人” */}
+              {follow !== null ? <button type="button" className="d-pick-clear" onClick={() => followPlayer(null)} aria-label="不跟了" title="不跟了">×</button> : null}
+            </div>
             {replay.over ? <label className="d-check"><input type="checkbox" checked={reveal} onChange={event => setReveal(event.target.checked)} /> 显示没挖开的格子</label> : null}
-            {focus.kind === 'card' || (focus.kind === 'free' && follow === null) ? <button type="button" className="d-btn" onClick={() => setFocus({ kind: 'fit' })}>看全图</button> : null}
+            {/* 一直在：拖乱了、放大了、跟着人时都能一下回到全图（跟着的人照旧跟着，小卡里能回到他） */}
+            <button type="button" className="d-btn" onClick={() => setFocus({ kind: 'fit' })} aria-pressed={focus.kind === 'fit'}>看全图</button>
           </div>
+          {/* 落后实时时的按钮放在地图右下角：放在时间轴那一行，它一出一没播放条就跟着伸缩、滑块会跳 */}
+          {behind > 0 ? <button type="button" className="d-btn d-live" onClick={() => {
+            setN(len)
+            setPlaying(true)
+          }}>回到实时（落后 {behind} 挖）</button> : null}
           {follow !== null ? <div className="d-follow">
             <div className="d-follow-head"><b>{followName}</b><span>{current ? `第 ${upto.length} / ${mine.length} 挖` : `还没挖到这里 · 一共 ${mine.length} 挖`}</span>
               <button type="button" className="d-close" onClick={() => followPlayer(null)} aria-label="不跟了">×</button></div>
@@ -239,7 +331,7 @@ export function Director() {
             <div className="d-follow-nav">
               <button type="button" disabled={!mineRef.current.prev} onClick={() => mineRef.current.prev && goTo(mineRef.current.prev)}>上一挖</button>
               <button type="button" disabled={!mineRef.current.next} onClick={() => mineRef.current.next && goTo(mineRef.current.next)}>下一挖</button>
-              {focus.kind === 'free' ? <button type="button" onClick={() => setFocus({ kind: 'follow' })}>镜头回到他</button> : null}
+              {focus.kind !== 'follow' ? <button type="button" onClick={() => setFocus({ kind: 'follow' })}>镜头回到他</button> : null}
               {replay.over && current?.p !== undefined ? <span className="d-hand"><small>手上</small> {money(current.p)}</span> : null}
             </div>
           </div> : null}
@@ -250,9 +342,9 @@ export function Director() {
           </div>
           <div className="d-tab" role="tabpanel">
             {tab === 'feed' ? <>
-              {follow !== null ? <div className="d-only"><span>只看 <b>{followName}</b> 的 {feed.length} 挖</span><button type="button" onClick={() => followPlayer(null)}>看全部</button></div> : null}
+              {follow !== null ? <div className="d-only"><span>只看 <b>{followName}</b> 的 {feedCount} 挖</span><button type="button" onClick={() => followPlayer(null)}>看全部</button></div> : null}
               {shownFeed.length === 0 ? <p className="d-empty">还没有人挖</p> : shownFeed.map(dig => {
-                const size = replay.cards.find(card => card.id === dig.c)?.size ?? 5
+                const size = cardSize.get(dig.c) ?? 5
                 return <div key={dig.s} className={`d-row${dig.s === replay.digs[n - 1]?.s ? ' is-now' : ''}`} onClick={() => goTo(indexOfSeq(dig.s))}>
                   <ItemIcon kind={dig.k} size={22} />
                   <span><p><button type="button" className="d-who" onClick={event => {
@@ -263,7 +355,7 @@ export function Director() {
                   {replay.over && dig.a ? <span className={`d-amount ${dig.a > 0 ? 'is-up' : dig.a < 0 ? 'is-down' : ''}`}>{dig.a > 0 ? '+' : dig.a < 0 ? '−' : ''}{money(Math.abs(dig.a))}</span> : <span />}
                 </div>
               })}
-              {feed.length > FEED_MAX ? <p className="d-empty">更早的 {feed.length - FEED_MAX} 挖拖时间轴看</p> : null}
+              {feedCount > FEED_MAX ? <p className="d-empty">更早的 {feedCount - FEED_MAX} 挖拖时间轴看</p> : null}
             </> : tab === 'people' ? <>
               <table className="d-people"><thead><tr><th>玩家</th><th>挖了</th><th><ItemIcon kind="diamond" size={14} /> 钻石</th><th><ItemIcon kind="tnt" size={14} /> 被炸</th>{replay.over ? <th>手上</th> : null}</tr></thead>
                 <tbody>{people.map(player => <tr key={player.uid} className={follow === player.uid ? 'is-following' : ''}>
@@ -273,18 +365,7 @@ export function Director() {
               {replay.over ? <p className="d-empty">“手上”是他最后一挖之后手上的（含末影箱）；“—”是更早来、没有逐格记录的人。</p> : <p className="d-empty">进行中不显示谁赚了多少，游戏里也不公开。</p>}
             </> : <>
               {highlights.length === 0 ? <p className="d-empty">还没有。连着被炸、刚中大奖就被炸、连中大奖、监守者醒了这些会列在这里。</p>
-                : highlights.map(item => <button key={`${item.seq}-${item.title}`} type="button" className="d-hl" onClick={() => {
-                  // 镜头跟着那个人，从他前两挖开始放
-                  const index = indexOfSeq(item.seq)
-                  const before = replay.digs.slice(0, index - 1).filter(dig => dig.u === item.uid).slice(-2)[0]
-                  followPlayer(item.uid)
-                  setN(before ? indexOfSeq(before.s) - 1 : Math.max(0, index - 3))
-                  setPlaying(true)
-                }}>
-                  {item.icon === 'warden' ? <ItemIcon kind="sculk" size={24} /> : <ItemIcon kind={item.icon} size={24} />}
-                  <span><b>{item.title}</b><span>{item.sub}</span></span>
-                  <span className="d-meta">第 {item.seq} 挖<br />{clock.format(replay.digs[indexOfSeq(item.seq) - 1]?.t ?? 0)}</span>
-                </button>)}
+                : highlightList}
               {highlights.length > 0 ? <p className="d-empty">点一条，镜头跟着那个人，从他前两挖开始放。</p> : null}
             </>}
           </div>
@@ -303,8 +384,7 @@ export function Director() {
         </div>
         <div className="d-track">
           <div className={`d-ticks${follow !== null ? ' is-following' : ''}`}>
-            {highlights.map(item => <i key={`${item.seq}-${item.title}`} className="d-tick" style={{ left: `${((indexOfSeq(item.seq) - 0.5) / Math.max(len, 1)) * 100}%`, background: TONE_COLOR[item.tone] }} />)}
-            {mine.map(dig => <i key={dig.s} className="d-tick is-mine" style={{ left: `${((indexOfSeq(dig.s) - 0.5) / Math.max(len, 1)) * 100}%` }} />)}
+            {ticks}
           </div>
           <input type="range" min={0} max={len} value={n} aria-label="第几挖" style={{ '--p': `${(n / Math.max(len, 1)) * 100}%` } as CSSProperties}
             onChange={event => {
@@ -313,10 +393,6 @@ export function Director() {
             }} />
         </div>
         <span className="d-now">{n === 0 ? <><b>开局</b> · {clock.format(replay.openedAt)}</> : <><b>第 {replay.digs[n - 1].s} 挖</b> · {clock.format(at)}</>}</span>
-        {behind > 0 ? <button type="button" className="d-btn d-live" onClick={() => {
-          setN(len)
-          setPlaying(true)
-        }}>回到实时（落后 {behind} 挖）</button> : null}
       </footer>
     </section>
   </main>

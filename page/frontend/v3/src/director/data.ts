@@ -101,6 +101,67 @@ export function cardsAt(replay: Replay, n: number) {
   return byId
 }
 
+/** 一张卡在第 n 挖时的样子；key 变了才要重画（开了几格、岩浆吞了几格、关没关） */
+export interface CardAt { card: PublicCard; opened: (ReplayDig | null)[]; key: string }
+
+/**
+ * cardsAt 的快版（几万挖、几千张卡的局，§26）：先按卡记下每张卡上的每一挖，之后每次只数到第 n 挖
+ * 开了几格（二分），没变的卡用上次拼好的。整局变了（实时加了一挖）要重新建一个。
+ */
+export function cardsBuilder(replay: Replay) {
+  const perCard = new Map<number, number[]>()
+  replay.digs.forEach((dig, index) => {
+    const list = perCard.get(dig.c)
+    if (list) list.push(index)
+    else perCard.set(dig.c, [index])
+  })
+  const kept = new Map<number, CardAt>()
+  return (n: number) => {
+    const { seq, at } = cursorOf(replay, n)
+    const out = new Map<number, CardAt>()
+    for (const source of replay.cards) {
+      if (source.born > seq) continue
+      const list = perCard.get(source.id) ?? []
+      // 这张卡上第 n 挖之前的有几挖（list 是按先后排的下标）
+      let low = 0, high = list.length
+      while (low < high) {
+        const mid = (low + high) >> 1
+        if (list[mid] < n) low = mid + 1
+        else high = mid
+      }
+      const burned = (source.burned ?? []).filter(([, , when]) => when <= at)
+      const closed = source.closedAt !== undefined && source.closedAt <= at
+      const key = `${low}|${burned.length}|${closed ? 1 : 0}`
+      const before = kept.get(source.id)
+      if (before && before.key === key) {
+        out.set(source.id, before)
+        continue
+      }
+      const count = source.size * source.size
+      const cells: PublicCard['cells'] = Array(count).fill(null)
+      const opened: (ReplayDig | null)[] = Array(count).fill(null)
+      for (const [index, kind, when] of burned) cells[index] = { kind, uid: 0, name: '', at: when, burn: 1 }
+      for (let i = 0; i < low; i++) {
+        const dig = replay.digs[list[i]]
+        cells[dig.i] = { kind: dig.k, uid: dig.u, name: replay.names[dig.u] ?? '', at: dig.t }
+        opened[dig.i] = dig
+      }
+      const card: PublicCard = {
+        id: source.id, x: source.x, y: source.y, size: source.size,
+        ...(source.kind ? { kind: source.kind } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
+        ...(source.rails ? { rails: source.rails } : {}), ...(source.fromEye ? { fromEye: true as const } : {}),
+        ...(closed ? { closed: true } : {}),
+        cells, finished: false,
+      }
+      card.finished = finishedOf(card, cells)
+      const entry = { card, opened, key }
+      kept.set(source.id, entry)
+      out.set(source.id, entry)
+    }
+    return out
+  }
+}
+
 export interface Player { uid: number; name: string; digs: number; gems: number; booms: number; points: number | null }
 
 /** 到第 n 挖为止每人挖了几格、几颗钻石、炸了几次；结束后加手上多少（他最后一挖之后的） */

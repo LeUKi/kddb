@@ -45,6 +45,21 @@ test('第几挖时的地图：长出来以后才有那张卡；格子按挖的�
   assert.equal(data.cardsAt(replay, 6).get(2).card.closed, true)
 })
 
+test('快版拼地图和逐挖重拼的一样；没变的卡用上次那一份', () => {
+  const replay = replayOf([dig(1, 1, 1, 0, 'emerald'), dig(2, 2, 1, 1, 'tnt'), dig(3, 3, 1, 2, 'pearl'), dig(4, 4, 2, 0, 'emerald'), dig(5, 1, 2, 1, 'diamond'), dig(9, 2, 2, 2, 'emerald')])
+  const build = data.cardsBuilder(replay)
+  for (const n of [0, 2, 3, 5, 6, 4, 1, 6]) {
+    const slow = data.cardsAt(replay, n)
+    const fast = build(n)
+    assert.deepEqual([...fast.keys()], [...slow.keys()])
+    for (const [id, entry] of slow) {
+      assert.deepEqual(fast.get(id).card, entry.card)
+      assert.deepEqual(fast.get(id).opened, entry.opened)
+    }
+  }
+  assert.equal(build(6).get(1), build(5).get(1))
+})
+
 test('精彩：单独的钻石不算；连着被炸、刚中大奖就被炸、连中大奖、监守者醒了；同一挖只列一次', () => {
   const replay = replayOf([
     dig(1, 1, 1, 0, 'tnt'), dig(2, 1, 1, 1, 'tnt'), dig(3, 1, 1, 2, 'emerald'), dig(4, 1, 1, 3, 'tnt'),
