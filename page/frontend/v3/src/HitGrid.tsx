@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai'
 import { memo } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { ItemIcon } from '../../src/ItemIcon'
-import { torchWords } from './aim'
+import { torchBrief, torchWords } from './aim'
 import { BLOCK_PX, CARD_PX, cellPx, GAP, PAD, SLOT_PX } from './camera'
 import { NoiseRail } from './CardLabels'
 import type { Held } from './items'
@@ -81,7 +81,7 @@ export const HitGrid = memo(function HitGrid({ card, diggable, held, pending, pe
       if (cell) {
         if (cell.burn) return <div key={index} {...aimHandlers(index)} className={`hit-cell fixed${aiming ? ' is-aim' : ''}`} role="img" aria-label={`${name}：被岩浆吞掉了（${KIND_NAMES[cell.kind]}）`} />
         const lit = torchOn.get(index)
-        return <div key={index} {...(aiming ? aimHandlers(index) : lit ? { onClick: () => toast(torchWords(lit)) } : {})}
+        return <div key={index} {...(aiming ? aimHandlers(index) : lit ? { onClick: () => toast(torchBrief(lit)) } : {})}
           className={`hit-cell revealed${lit ? ' has-torch' : ''}${aiming ? ' is-aim' : ''}`} role="img"
           aria-label={`${name}：${KIND_NAMES[cell.kind]}，${cell.name} 挖的${lit ? `；插着${torchWords(lit)}` : ''}`} />
       }

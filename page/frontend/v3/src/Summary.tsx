@@ -65,12 +65,13 @@ export function SummaryCard({ reason, onClose }: { reason: 'button' | 'end'; onC
       setScrub(null)
     }}
       initial={{ opacity: 0, y: 18, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 320, damping: 28 }}>
+      {/* 第一行只放长度固定的；红包名最长 100 个字，自己占一行，最多折成两行（2026-12-19 用户：名字长了把弹窗撑出横向滚动条） */}
       <header className="summary-head">
-        <span className="summary-brand"><ItemIcon kind="pickaxe" size={16} />{hongbao?.title ? (hongbao.title.includes('矿洞夺宝') ? hongbao.title : `矿洞夺宝 · ${hongbao.title}`) : '矿洞夺宝'}</span>
+        <h2>{ended ? '这一局结束了' : '我的收益'}</h2>
         <button type="button" className="summary-director" onClick={openDirector}>导播台 ↗</button>
         <button type="button" className="summary-close" onClick={onClose} aria-label="关闭">×</button>
       </header>
-      <h2>{ended ? '这一局结束了' : '我的收益'}</h2>
+      <p className="summary-brand"><ItemIcon kind="pickaxe" size={16} /><span title={hongbao?.title}>{hongbao?.title ? (hongbao.title.includes('矿洞夺宝') ? hongbao.title : `矿洞夺宝 · ${hongbao.title}`) : '矿洞夺宝'}</span></p>
       {/* 谁的矿洞、什么难度：规矩是谁定的，截图分享时也看得出来（docs/V3_ITEMS.md §21） */}
       <OwnerTag />
       {problem ? <div className="summary-problem"><p>{problem}</p><button type="button" onClick={load}>再试一次</button></div>

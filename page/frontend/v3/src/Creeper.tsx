@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { play } from './sound'
-import { creeperAtAtom, creeperBoom, creeperShownAtom, meAtom, settledAtom, store, toast, totalOf } from './state'
+import { creeperAtAtom, creeperBoom, creeperShownAtom, meAtom, settledAtom, store, toast } from './state'
 import { money } from './types'
 
 /** 苦力怕探头以后倒数多久（游戏站核对时也是 10 秒）。 */
@@ -131,15 +131,14 @@ export function Creeper() {
     }
   }, [coming, shownAt])
 
-  const chest = me && totalOf(me) > me.points
   return <>
     <div ref={body} className={`creeper${coming ? ' is-on' : ''}`} aria-hidden="true">
       <span ref={face} className="creeper-face" />
     </div>
     {coming ? <p ref={hiss} className="creeper-hiss" aria-hidden="true">嘶……</p> : null}
     {coming ? <div className="item-tip creeper-tip" role="alert">
-      <b className="is-green">苦力怕来了</b>
-      {Math.max(0, Math.ceil(left / 1000))} 秒内挖一格、用个道具或者见好就收，它就走开；不然炸掉待领取的 20%{chest ? '，末影箱里的炸不到' : ''}。
+      {/* 一行，不压格子（这时正要他去挖一格）；用道具、见好就收也算，在「怎么玩」里 */}
+      <b className="is-green">苦力怕来了</b>{Math.max(0, Math.ceil(left / 1000))} 秒内挖一格，不然炸掉 20%
     </div> : null}
     {flash ? <div key={flash} className="creeper-flash" aria-hidden="true" /> : null}
   </>

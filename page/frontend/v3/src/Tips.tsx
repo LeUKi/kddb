@@ -58,6 +58,7 @@ export function FollowTip({ box }: { box: RefObject<HTMLDivElement | null> }) {
 /**
  * 步骤条（docs/ITEM_UX.md §3.3）：瞄准类道具在选位置这一步时，地图顶上一直有一行：这件道具、现在该做什么
  * （没预览时说点什么，预览以后说这一下会怎样、怎么确认，不能用时说为什么）、问号（再看引导）、取消。
+ * 只有一行，放在卡上面留着的空里，不压格子（camera.ts hintPlace）；多的话都在问号里。
  * 手机和电脑一样。苦力怕来了时让开。
  */
 export function StepBar() {
@@ -79,7 +80,7 @@ export function StepBar() {
   return <motion.div key={held} className={`item-tip top-hint step-bar${tone}`} role="status"
     initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
     <ItemIcon kind={SLOT_ICONS[held]} size={22} />
-    <p><b>{SLOT_NAMES[held]}</b>{line}</p>
+    <p><b>{SLOT_NAMES[held]}</b><span>{line}</span></p>
     <button type="button" className="step-help" aria-label={`${SLOT_NAMES[held]}怎么用`} onClick={() => setDialog({ type: 'item', slot: held, mode: 'help' })}>?</button>
     <button type="button" onClick={putDown}>取消</button>
   </motion.div>

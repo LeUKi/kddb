@@ -33,7 +33,7 @@ body { overflow: hidden; overscroll-behavior: none; }
 .claim-confirm-actions .is-primary { color: #1b1408; font-weight: 650; background: linear-gradient(#f1c57f, #d79b4f); border: 0; box-shadow: 0 2px 0 #8a5d2a; }
 /* 导播台（docs/V3_ITEMS.md §26）：顶栏的入口，和右边两个圆按钮一样高；收益卡标题行里一个 */
 .director-button { height: 32px; padding: 0 11px; color: var(--ink); font-size: 13px; white-space: nowrap; background: #242d34; border: 1px solid #56636b; border-radius: 16px; }
-.summary-director { flex: 0 0 auto; margin-left: auto; padding: 3px 10px; color: var(--ink); font-size: 12px; white-space: nowrap; background: #242d34; border: 1px solid #56636b; border-radius: 14px; }
+.summary-director { flex: 0 0 auto; padding: 3px 10px; color: var(--ink); font-size: 12px; white-space: nowrap; background: #242d34; border: 1px solid #56636b; border-radius: 14px; }
 .rules-button { width: 32px; height: 32px; color: var(--ink); background: #242d34; border: 1px solid #56636b; border-radius: 50%; }
 /* 声音开关：关掉时喇叭旁边是叉，开着时是声波 */
 .sound-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--ink); background: #242d34; border: 1px solid #56636b; border-radius: 50%; }
@@ -271,13 +271,16 @@ button.eye-status { cursor: pointer; }
 
 /* —— 收益卡：点“收益”打开，这一局结束时弹一次；排成能直接截图的一张 —— */
 .summary-backdrop { position: fixed; inset: 0; z-index: 22; display: grid; place-items: center; padding: 16px; background: #05090dcc; }
-.summary { display: grid; gap: 12px; width: min(380px, 100%); max-height: calc(100% - 8px); overflow: auto; padding: 16px 16px 14px; background: linear-gradient(#222b33, #1b2228); border: 1px solid #5d5040; border-radius: 12px; box-shadow: 0 0 0 1px #00000066, 0 18px 50px #000000aa; }
-.summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.summary-brand { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: #d1c1a6; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+/* 列宽锁死（minmax(0, 1fr)）：不写的话一列跟着内容撑，里面有不换行的长字就把整张卡撑出横向滚动条；下面几张弹窗一样 */
+.summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(380px, 100%); max-height: calc(100% - 8px); overflow: auto; padding: 16px 16px 14px; background: linear-gradient(#222b33, #1b2228); border: 1px solid #5d5040; border-radius: 12px; box-shadow: 0 0 0 1px #00000066, 0 18px 50px #000000aa; }
+.summary-head { display: flex; align-items: center; gap: 8px; }
+.summary-brand { display: flex; align-items: flex-start; gap: 6px; margin: -6px 0 0; color: #d1c1a6; font-size: 13px; line-height: 1.4; }
+.summary-brand .item-icon { flex: none; margin-top: 1px; }
+.summary-brand span { display: -webkit-box; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .summary-close { flex: 0 0 auto; width: 28px; height: 28px; color: var(--ink); background: none; border: 1px solid #56636b; border-radius: 50%; }
-.summary h2 { margin: 0; font-size: 18px; line-height: 1.3; }
-.summary-amount { display: grid; gap: 2px; margin: 0; }
-.summary-figure { display: flex; align-items: baseline; gap: 6px; }
+.summary h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 18px; line-height: 1.3; }
+.summary-amount { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
+.summary-figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; overflow-wrap: anywhere; }
 .summary-amount strong { color: #f3cc8f; font-size: 32px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
 .summary-amount strong.is-none { color: var(--ink); font-size: 20px; }
 .summary-amount small { color: var(--muted); font-size: 14px; }
@@ -329,7 +332,7 @@ button.eye-status { cursor: pointer; }
 .summary-stats dt { color: var(--muted); font-size: 10.5px; line-height: 1.3; }
 .summary-stats dd { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .summary-top h3 { margin: 0 0 6px; color: #d1c1a6; font-size: 13px; font-weight: 600; }
-.summary-top ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.summary-top ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
 .summary-top li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; font-size: 13px; border-radius: 6px; }
 .summary-top li:nth-child(odd) { background: #ffffff08; }
 .summary-top li.is-me { background: #e9b56b26; box-shadow: inset 0 0 0 1px #e9b56b55; }
@@ -356,7 +359,7 @@ button.eye-status { cursor: pointer; }
 
 /* —— 怎么玩 —— */
 .rules-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: #05090dcc; }
-.rules { display: grid; gap: 12px; width: min(440px, 100%); max-height: 90vh; overflow: auto; padding: 18px; background: #1d252c; border: 1px solid #56636b; border-radius: 10px; }
+.rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(440px, 100%); max-height: 90vh; overflow: auto; padding: 18px; background: #1d252c; border: 1px solid #56636b; border-radius: 10px; }
 .rules ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }
 .rule-items { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 13px; }
 .rule-items dt { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -367,7 +370,7 @@ button.eye-status { cursor: pointer; }
 .rules button { justify-self: end; padding: 7px 16px; color: #1b1408; font-weight: 650; background: linear-gradient(#f1c57f, #d79b4f); border: 0; border-radius: 8px; }
 
 /* —— 练习 —— */
-.guide { display: grid; gap: 12px; width: min(420px, 100%); padding: 16px; background: #1d252c; border: 1px solid #56636b; border-radius: 10px; }
+.guide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(420px, 100%); padding: 16px; background: #1d252c; border: 1px solid #56636b; border-radius: 10px; }
 .guide-head { display: flex; align-items: center; justify-content: space-between; color: #d1c1a6; font-size: 13px; }
 .guide-close { width: 28px; height: 28px; color: var(--ink); background: none; border: 1px solid #56636b; border-radius: 50%; }
 .guide-copy { min-height: 84px; }
@@ -383,8 +386,11 @@ button.eye-status { cursor: pointer; }
 .guide-actions button { padding: 8px 14px; border-radius: 8px; border: 1px solid #56636b; color: var(--ink); background: #242d34; }
 .guide-actions .guide-start, .guide-actions .guide-next { color: #1b1408; font-weight: 650; background: linear-gradient(#f1c57f, #d79b4f); border: 0; }
 
-/* 放在顶栏下面：下面是工具条和道具的提示框，放在那里会叠在一起 */
-.toast { position: fixed; left: 50%; top: 68px; z-index: 30; max-width: min(92vw, 420px); padding: 9px 14px; color: var(--ink); font-size: 14px; background: #11171df2; border: 1px solid #56636b; border-radius: 8px; transform: translateX(-50%); animation: toast-in .25s var(--ease-out); }
+/* 放在顶栏下面、卡上面那块空里，和步骤条同一行：平时一行，长的最多两行（46px），也不压第一排格子。
+   只是说一声，点得穿（以前 3 秒里盖住的格子点不到）；横着又很矮时和步骤条一样挪到卡左边 */
+.toast { position: fixed; left: 50%; top: 58px; z-index: 30; box-sizing: border-box; width: max-content; max-width: min(calc(100vw - 16px), 420px); padding: 5px 12px; color: var(--ink); font-size: 13px; line-height: 17px; pointer-events: none; background: #11171df2; border: 1px solid #56636b; border-radius: 8px; transform: translateX(-50%); animation: toast-in .25s var(--ease-out); }
+.v3-app:has(.hint-side) .toast { left: 80px; top: 64px; max-width: calc((100vw - 250px) / 2 - 20px); transform: none; animation: none; }
+.v3-app:has(.toast) .hint-tight .card-head { opacity: 0; }
 .toast.tone-good { border-color: #6f9a63; }
 .toast.tone-bad { border-color: #a35d50; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translateX(-50%); } }
@@ -534,11 +540,14 @@ button.effect-body { cursor: pointer; }
 .effect.is-haste .effect-text b { color: #f0d65a; }
 .effect-frame { position: relative; display: grid; place-items: center; flex: none; width: 48px; height: 48px; background: var(--effect-bg) center / 100% 100%; image-rendering: pixelated; filter: drop-shadow(0 3px 6px #0008); }
 .effect-frame img { width: 36px; height: 36px; image-rendering: pixelated; }
-/* 窄的地图只留名字；选位置时顶上的步骤条要地方，旁边的字收起来 */
+/* 窄的地图：卡几乎和画面一样宽，竖着排第二个就压到卡上右上角那格。横着排进卡上面那一行里，
+   只有一个时带名字，两个以上只留图标；顶上有通知、苦力怕时先收起 */
 @container map (max-width: 560px) {
-  .effect-text small { display: none; }
-  .effect-frame { width: 40px; height: 40px; }
-  .effect-frame img { width: 30px; height: 30px; }
+  .effects { display: flex; flex-direction: row-reverse; gap: 4px; right: 8px; top: var(--hint-top, 5px); }
+  .effect-text small, .effect:not(:only-child) .effect-text { display: none; }
+  .effect-frame { width: 36px; height: 36px; }
+  .effect-frame img { width: 27px; height: 27px; }
+  .map-stage:has(.chest-note, .creeper-tip) .effects { visibility: hidden; }
 }
 /* 选位置时顶上的步骤条要那块地方：右上角先收起（地图四周的绿光、镐子上的标记还在） */
 .map-view.is-aiming .effects { visibility: hidden; }
@@ -688,14 +697,27 @@ button.effect-body { cursor: pointer; }
 /* —— 顶栏：末影箱里存着的，数字右上角一个绿色的 +x —— */
 .earned { position: relative; }
 .chest-plus { position: relative; top: -10px; display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 0 5px; color: #6fe28a; font-size: 12px; font-weight: 600; background: #5fdc7c1f; border: 0; border-radius: 6px; animation: count-bump .4s var(--ease-out); }
-.top-hint { position: absolute; left: 50%; top: 8px; z-index: 7; display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(380px, calc(100% - 24px)); padding: 7px 8px 7px 10px; font-size: 12.5px; translate: -50% 0; }
-.top-hint p { flex: 1 1 auto; min-width: 0; }
-.top-hint > button { flex: none; padding: 5px 12px; color: var(--ink); background: #2a2234; border: 1px solid #5b4a75; border-radius: 8px; }
+/* 顶上那一行（docs/ITEM_UX.md §3.3）：一直只有一行、36 高（camera.ts HINT_PX），正好放进卡上面留着的空里，不压第一排格子；
+   手机把字调大了也不折行，放不下就省略。按钮看着 28 高，能点的地方撑到整行 */
+.top-hint, .creeper-tip { position: absolute; left: 50%; top: var(--hint-top, 5px); z-index: 7; display: flex; align-items: center; width: max-content; height: 36px; font-size: 12.5px; line-height: 1.3; white-space: nowrap; translate: -50% 0; }
+.top-hint { gap: 6px; max-width: min(460px, calc(100% - 24px)); padding: 0 5px 0 9px; }
+.top-hint p { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top-hint > .item-icon { flex: none; }
+.top-hint > button { position: relative; flex: none; height: 28px; padding: 0 10px; color: var(--ink); background: #2a2234; border: 1px solid #5b4a75; border-radius: 8px; }
+.top-hint > button::after { content: ''; position: absolute; inset: -5px -3px; }
+/* 卡上面只够放这一行时，提示在就先把区块名字那一行让出来 */
+.card-head { transition: opacity .16s; }
+.map-view.hint-tight:has(.top-hint, .creeper-tip) .card-head { opacity: 0; }
+.map-view.hint-tight:has(.top-hint, .creeper-tip) .card-head button { pointer-events: none; }
+/* 手机横屏：卡上面放不下一行，挪到卡左边、工具条右边那块空里，那里可以折行 */
+.map-view.hint-side .top-hint, .map-view.hint-side .creeper-tip { left: 80px; flex-wrap: wrap; gap: 6px; height: auto; max-width: calc((100% - 250px) / 2 - 20px); padding: 8px 10px; white-space: normal; translate: none; }
+.map-view.hint-side .top-hint p { flex: 1 1 calc(100% - 30px); }
 /* 步骤条（docs/ITEM_UX.md §3.3）：瞄准类选位置时顶上一直在；能确认时字是金色的，不能用时是灰红 */
-.step-bar { gap: 6px; max-width: min(460px, calc(100% - 24px)); }
 .step-bar.is-ready p { color: #ffe9a8; }
 .step-bar.is-bad p { color: #ffb4a8; }
-.step-bar > .step-help { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; font-weight: 700; border-radius: 50%; }
+/* 窄的手机上名字不写（图标和工具条上亮着的那格就是它），留给要说的话；读屏照样念 */
+@container map (max-width: 370px) { .step-bar p b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.step-bar > .step-help { display: grid; place-items: center; width: 28px; padding: 0; font-weight: 700; border-radius: 50%; }
 /* 引导收进问号以后，问号金边亮一会儿（guideFly.ts） */
 .step-bar > .step-help.is-fresh { animation: help-fresh 1.4s ease-out; }
 @keyframes help-fresh { 0%, 55% { border-color: #ffe36e; box-shadow: 0 0 0 3px #e9b56b66, 0 0 14px #ffe36e66; } 100% { border-color: #5b4a75; box-shadow: none; } }
@@ -753,8 +775,8 @@ button.effect-body { cursor: pointer; }
 .creeper.is-on { transition: none; }
 .creeper-face { display: block; width: 64px; height: 64px; background: var(--creeper) -64px -64px / 512px 256px; image-rendering: pixelated; }
 .creeper-hiss { position: absolute; right: 54px; top: calc(34% - 18px); z-index: 5; margin: 0; color: #8ff09c; font-size: 13px; font-weight: 600; text-shadow: 0 1px 2px #000; pointer-events: none; }
-/* 提示放在地图最上面，不挡格子 */
-.creeper-tip { position: absolute; left: 50%; top: 8px; z-index: 7; width: max-content; max-width: min(340px, calc(100% - 24px)); padding: 8px 12px; translate: -50% 0; }
+/* 提示和步骤条在同一个位置、一样高（上面的 .top-hint）；点得穿 */
+.creeper-tip { max-width: calc(100% - 16px); padding: 0 12px; pointer-events: none; }
 .creeper-flash { position: absolute; inset: 0; z-index: 9; background: #fff; animation: creeper-flash .7s forwards; pointer-events: none; }
 @keyframes creeper-flash { from { opacity: .95; } to { opacity: 0; } }
 
@@ -896,9 +918,9 @@ button.effect-body { cursor: pointer; }
 /* —— 这一局是谁的矿洞（Owner.tsx，docs/V3_ITEMS.md §21）：第一次进来的规矩卡、“怎么玩”最上面、收益卡上那一行 —— */
 .avatar { display: inline-block; flex: none; object-fit: cover; border-radius: 50%; background: #33414a; }
 .avatar.is-letter { display: inline-grid; place-items: center; color: #10161b; font-weight: 700; line-height: 1; }
-.owner { display: grid; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #ffffff1a; }
+.owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #ffffff1a; }
 .owner-head { display: flex; align-items: center; gap: 10px; }
-.owner-names { display: grid; gap: 2px; min-width: 0; }
+.owner-names { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .owner-names strong { overflow: hidden; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .owner-names span { color: var(--muted); font-size: 13px; }
 .owner-rows { display: grid; gap: 6px; margin: 0; }
@@ -913,4 +935,8 @@ button.effect-body { cursor: pointer; }
 .owner-level.is-tough, .owner-level.is-hard { background: #ffaa00; }
 .owner-level.is-hell { background: #ff7a3d; }
 .owner-level.is-easy { background: #9fe0a8; }
+/* 昵称很长、没有空格时也折行，不撑开收益卡 */
+.summary-me, .owner-tag { min-width: 0; overflow-wrap: anywhere; }
+.owner-tag > span:not(.avatar) { min-width: 0; }
+.summary-me .avatar, .owner-tag .avatar { flex: none; }
 .summary-me { display: inline-flex; align-items: center; gap: 6px; }

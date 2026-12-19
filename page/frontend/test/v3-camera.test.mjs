@@ -27,6 +27,24 @@ test('挖卡这一级画面放得下就是原大；放不下一张卡（加留�
   assert.ok(camera.overviewScale(phone, [{ x: -6, y: 0 }, { x: 6, y: 0 }]) < camera.midScale(phone))
 })
 
+test('顶上那一行提示不压第一排格子：竖着的手机从矮到高都在卡上面的空里，横着又很矮时挪到卡左边', () => {
+  for (let width = 320; width <= 440; width += 10)
+    for (let height = 310; height <= 900; height += 10) {
+      const view = camera.withToolbar(width, height)
+      if (width > height) continue
+      const { top, side } = camera.hintPlace(view)
+      const scale = camera.digScale(view)
+      const row = (camera.areaOf(view).height - camera.CARD_PX * scale) / 2 + (camera.CARD_BORDER + camera.PAD) * scale
+      assert.equal(side, false)
+      assert.ok(top >= 0 && top + camera.HINT_PX <= row, `${width}×${height}：提示到 ${top + camera.HINT_PX}，第一排从 ${row} 起`)
+    }
+  // 高的画面：名字那一行离得远，不用让开
+  assert.deepEqual(camera.hintPlace(camera.withToolbar(402, 605)), { top: 5, side: false, tight: false })
+  assert.equal(camera.hintPlace(camera.withToolbar(390, 412)).tight, true)
+  assert.equal(camera.hintPlace(camera.withToolbar(740, 225)).side, true)
+  assert.equal(camera.hintPlace(camera.withToolbar(900, 700)).side, false)
+})
+
 test('区块一样大、间距一样：卡在区块正中，画面大小不改屏幕上的间距', () => {
   assert.equal(camera.BLOCK_PX + camera.BLOCK_GAP, camera.SLOT_PX)
   assert.ok(camera.CARD_PX <= camera.BLOCK_PX)

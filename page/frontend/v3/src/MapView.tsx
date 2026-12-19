@@ -5,7 +5,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { CardLabels } from './CardLabels'
 import { useGesture } from '@use-gesture/react'
 import type { Camera, Direction, Level, Viewport, WheelZoom } from './camera'
-import { areaOf as viewArea, CARD_PX, slotsOnScreen, withToolbar, cameraAt, cardNear, cardToward, cellCenter, centerOf, edgeFacing, edgePointer, entryPoint, fullyOnScreen, nearestCard, nearestLevel, onScreen, overviewCamera, scaleOf, SLOT_PX, wheelZoom } from './camera'
+import { areaOf as viewArea, CARD_PX, hintPlace, slotsOnScreen, withToolbar, cameraAt, cardNear, cardToward, cellCenter, centerOf, edgeFacing, edgePointer, entryPoint, fullyOnScreen, nearestCard, nearestLevel, onScreen, overviewCamera, scaleOf, SLOT_PX, wheelZoom } from './camera'
 import type { Flight, Point } from './PearlFlight'
 import { cardAt } from './MapCanvas'
 import { MapPaint } from './MapPaint'
@@ -656,10 +656,13 @@ export function MapView() {
     hbNow: () => hb.now(),
   }
   // 电脑上的指针：拿着什么就是什么，冷却时镐子变灰（cursor.ts 画好放在 CSS 变量里）
+  // 顶上那一行提示放哪（只在画面大小变了时变）
+  const hint = useMemo(() => hintPlace(view), [view])
   const shape = held ? shapeOf(held) : null
   const cursorClass = held ? (shape ? 'cur-ench' : `cur-${held}`) : cooling.seconds ? 'cur-cool' : 'cur-pick'
 
-  return <div ref={root} className={`map-view level-${level}${cooling.seconds ? ' is-cooling' : ''}${hoverCard ? ' is-pointing' : ''}${held ? ` is-aiming aim-${held}` : ''} ${cursorClass}`} onPointerLeave={onMapLeave}>
+  return <div ref={root} className={`map-view level-${level}${cooling.seconds ? ' is-cooling' : ''}${hoverCard ? ' is-pointing' : ''}${held ? ` is-aiming aim-${held}` : ''}${hint.side ? ' hint-side' : hint.tight && level === 2 ? ' hint-tight' : ''} ${cursorClass}`}
+    style={{ '--hint-top': `${hint.top}px` } as React.CSSProperties} onPointerLeave={onMapLeave}>
     <div className="map-stage" ref={stage}>
     <div className="map-canvas" ref={box} onClickCapture={onClickCapture} onContextMenu={onContextMenu}
       onPointerDownCapture={event => {

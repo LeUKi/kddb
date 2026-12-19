@@ -269,7 +269,7 @@ export function Rules({ onClose, onPractice }: { onClose: () => void; onPractice
           <dt><ItemIcon kind="potion" size={18} /> 急迫药水</dt><dd>10 秒里每次挖只要隔 1 秒</dd>
           <dt><ItemIcon kind="key" size={18} /> 试炼钥匙</dt><dd>开试炼密室里的宝库：每个宝库每人一次，开出奖励或附魔台</dd>
           <dt><ItemIcon kind="table" size={18} /> 附魔台</dt><dd>{rules.loot ? '宝库和箱子矿车里有，挖到末影珍珠、末影之眼也可能捡到；' : ''}两种附魔镐挑一种（横三格、竖三格、十字），一次挖开一片</dd>
-          <dt><ItemIcon kind="ender" size={18} /> 末影箱</dt><dd>末地宝藏里有{rules.loot ? '，挖到末影之眼也可能捡到' : ''}；待领取的一半存进去（谁都炸不到，领取时一起算），另一半退回奖池</dd>
+          <dt><ItemIcon kind="ender" size={18} /> 末影箱</dt><dd>末地宝藏里有{rules.loot ? '，挖到末影之眼也可能捡到' : ''}；待领取的一半存进去（谁都炸不到，附魔金苹果也不翻倍它，领取时一起算），另一半退回奖池</dd>
           <dt><ItemIcon kind="cobweb" size={18} /> 蜘蛛网、刷怪笼</dt><dd>废弃矿井里有：蜘蛛网让下一次多等 {(rules.items ?? 0) >= 2 ? 10 : 5} 秒；刷怪笼让你中毒，之后 3 次每挖一次扣待领取的 5%</dd>
           <dt><ItemIcon kind="lava" size={18} /> 下界、深暗之域</dt><dd>下界每挖 3 格岩浆流一格，吞掉的格子就没了，远古残骸烧不掉；{(rules.special ?? 0) >= 2
             ? '深暗之域谁挖一格噪音都加一，没人挖时慢慢退；噪音过了安静的那一段，每挖一格都可能吵醒监守者，越吵越容易醒：吵醒它的人，待领取的奖励被抢走一半，那张卡关掉'
@@ -293,7 +293,7 @@ export function Rules({ onClose, onPractice }: { onClose: () => void; onPractice
 
 /**
  * 末影箱的说明（docs/V3_ITEMS.md §5）：存进去以后在地图顶上（苦力怕来了的那个位置）出来，
- * 盖在地图上面，点“知道了”收起；点顶栏的绿色 +x 能再看。
+ * 和步骤条一样只有一行，不压格子，点“知道了”收起；点顶栏的绿色 +x 能再看。用之前的弹窗和「怎么玩」里有全的。
  */
 export function ChestNote() {
   const [shown, setShown] = useAtom(chestNoteAtom)
@@ -306,7 +306,7 @@ export function ChestNote() {
   if (!shown || chest <= 0 || settled || held || creeper) return null
   return <motion.div key={shown} className="item-tip top-hint chest-note" role="status" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
     <ItemIcon kind="ender" size={22} />
-    <p><b className="is-green">+{money(chest)} 在末影箱里</b>炸不到，也不参与附魔金苹果翻倍，领取时一起加上。</p>
+    <p><b className="is-green">+{money(chest)}</b>存进末影箱了，炸不到</p>
     <button type="button" onClick={() => setShown(0)}>知道了</button>
   </motion.div>
 }

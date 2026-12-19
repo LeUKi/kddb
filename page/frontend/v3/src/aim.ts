@@ -15,7 +15,7 @@ export const itemsVersion = () => store.get(gameAtom)?.rules.items ?? 0
 const ROWS = 'ABCDEFG'
 const cellName = (size: number, index: number) => `${ROWS[Math.floor(index / size)]}${(index % size) + 1}`
 
-/** 预览：盖住哪几格、哪几格挖过要跳过、能不能用、说一句什么。 */
+/** 预览：盖住哪几格、哪几格挖过要跳过、能不能用、说一句什么（步骤条只有一行，话要短；格子上画着的不用说）。 */
 export interface AimInfo { cells: number[]; skip: number[]; ok: boolean; words: string }
 
 /**
@@ -40,33 +40,42 @@ export function aimInfo(held: Held, card: PublicCard, at: number, me: Me | null,
     const cells = shapeCells(card.size, at, shape)
     const open = cells.filter(index => diggable(card, index))
     const skip = cells.filter(index => !diggable(card, index))
-    if (open.length === 0) return { cells, skip, ok: false, words: '框里没有能挖的格子，换个地方' }
-    return { cells, skip, ok: true, words: `挖开 ${open.length} 格${skip.length ? `，跳过 ${skip.length} 格挖过的` : ''}` }
+    if (open.length === 0) return { cells, skip, ok: false, words: '框里没有能挖的格子' }
+    return { cells, skip, ok: true, words: `挖开 ${open.length} 格` }
   }
   if (held === 'torch' && version >= 2) {
     // 第 2 版：插在挖开的格子上，照亮周围 3×3
     const cells = torchArea(card.size, at)
-    if (!dugCell(card, at)) return { cells: [at], skip: [], ok: false, words: `${cellName(card.size, at)} 还没挖开：火把只能插在挖开的格子上` }
+    if (!dugCell(card, at)) return { cells: [at], skip: [], ok: false, words: '只能插在挖开的格子上' }
     if (card.torches?.some(torch => torch.at === at)) return { cells, skip: [], ok: false, words: '这一格已经有火把了' }
-    if (!cells.some(index => diggable(card, index))) return { cells, skip: [], ok: false, words: '周围的格子都挖开了，换个地方' }
-    return { cells, skip: [], ok: true, words: `插在 ${cellName(card.size, at)}，照亮周围 9 格（大家都看得见）` }
+    if (!cells.some(index => diggable(card, index))) return { cells, skip: [], ok: false, words: '周围都挖开了，换个地方' }
+    return { cells, skip: [], ok: true, words: `插在 ${cellName(card.size, at)}` }
   }
   if (held === 'torch') {
     const cells = cornerCells(card.size, at)
     if (card.torches?.some(torch => torch.at === at)) return { cells, skip: [], ok: false, words: '这里已经有火把了' }
     if (!cells.some(index => diggable(card, index))) return { cells, skip: [], ok: false, words: '这 4 格都挖开了，换个地方' }
-    return { cells, skip: [], ok: true, words: '插在这里，照亮这 4 格（大家都看得见）' }
+    return { cells, skip: [], ok: true, words: '插在这里' }
   }
   if (held === 'spyglass') {
     if (!diggable(card, at)) return { cells: [at], skip: [], ok: false, words: '这一格挖开了，换一格' }
-    if (me?.peeks.some(peek => peek.cardId === card.id && peek.index === at)) return { cells: [at], skip: [], ok: false, words: '这一格你已经知道了，换一格' }
-    return { cells: [at], skip: [], ok: true, words: '看看这一格里是什么，只有你看得见' }
+    if (me?.peeks.some(peek => peek.cardId === card.id && peek.index === at)) return { cells: [at], skip: [], ok: false, words: '这一格你已经知道了' }
+    return { cells: [at], skip: [], ok: true, words: '看这一格' }
   }
   // 钥匙：只能开宝库
   if (card.fixed?.[at] !== 'vault') return { cells: [at], skip: [], ok: false, words: '点宝库才能用钥匙' }
   if ((card.vaults?.[at] ?? 0) <= 0) return { cells: [at], skip: [], ok: false, words: '这个宝库开完了' }
-  if (me?.vaultsOpened?.includes(`${card.id}:${at}`)) return { cells: [at], skip: [], ok: false, words: '这个宝库你开过了，每人只能开一次' }
-  return { cells: [at], skip: [], ok: true, words: `开这个宝库（还能开 ${card.vaults?.[at]} 次）` }
+  if (me?.vaultsOpened?.includes(`${card.id}:${at}`)) return { cells: [at], skip: [], ok: false, words: '这个宝库你已经开过了' }
+  return { cells: [at], skip: [], ok: true, words: '开这个宝库' }
+}
+
+/** 步骤条正写着这句话时晃一下（减少动态时不晃），没写着返回 false。 */
+function shakeStepBar(words: string) {
+  const bar = document.querySelector<HTMLElement>('.step-bar')
+  if (!bar?.textContent?.includes(words)) return false
+  if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    bar.animate([0, -5, 5, -3, 3, 0].map(x => ({ marginLeft: `${x}px` })), { duration: 260, easing: 'ease-out' })
+  return true
 }
 
 /** 用在这里：不能用就说为什么；附魔镐、火把、望远镜、钥匙各自的接口。 */
@@ -76,7 +85,8 @@ export function applyAt(cardId: number, at: number) {
   if (!held || !card) return
   const info = aimInfo(held, card, at, store.get(meAtom))
   if (!info.ok) {
-    toast(info.words)
+    // 步骤条已经在说为什么：晃它一下，不再弹一句一样的盖在上面
+    if (!shakeStepBar(info.words)) toast(info.words)
     return
   }
   void applyItem(held, { cardId, index: at })
@@ -90,10 +100,15 @@ export function applyAtAim() {
 
 /** 火把的颜色说什么。 */
 export function torchWords(torch: Torch) {
-  if (torch.v === 2) {
-    const what = ['绿色：周围 9 格里没有危险', '黄色：周围 9 格里有 1～2 个危险', '橙色：周围 9 格里有 3～4 个危险', '红色：周围 9 格里有 5 个以上危险'][torch.level]
-    return `${what}（TNT、末影水晶、刷怪笼，挖开的也算）${torch.name ? ` · ${torch.name} 插的` : ''}`
-  }
-  const what = torch.level === 0 ? '绿色：这 4 格里没有危险' : torch.level === 1 ? '黄色：这 4 格里有 1～2 个危险' : '红色：这 4 格里有 3～4 个危险'
-  return `${what}（TNT、末影水晶、刷怪笼）${torch.name ? ` · ${torch.name} 插的` : ''}`
+  return `${torchColor(torch)}（TNT、末影水晶、刷怪笼${torch.v === 2 ? '，挖开的也算' : ''}）${torch.name ? ` · ${torch.name} 插的` : ''}`
+}
+
+/** 手机上点亮着的火把，顶上说的短的那句：一行放得下，不盖格子；算哪几样危险在火把的引导和怎么玩里。 */
+export function torchBrief(torch: Torch) {
+  return `${torchColor(torch)}${torch.name ? ` · ${torch.name} 插的` : ''}`
+}
+
+function torchColor(torch: Torch) {
+  if (torch.v === 2) return ['绿色：周围 9 格里没有危险', '黄色：周围 9 格里有 1～2 个危险', '橙色：周围 9 格里有 3～4 个危险', '红色：周围 9 格里有 5 个以上危险'][torch.level]
+  return torch.level === 0 ? '绿色：这 4 格里没有危险' : torch.level === 1 ? '黄色：这 4 格里有 1～2 个危险' : '红色：这 4 格里有 3～4 个危险'
 }

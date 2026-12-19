@@ -80,10 +80,13 @@ export const madeWords = (made: number) => (made === 1 ? '一个火把' : ` ${ma
 /** 附魔镐一下挖开哪些格（说明里的说法） */
 const SHAPE_WORDS: Record<Shape, string> = { h: '横着的 3 格', v: '竖着的 3 格', x: '十字形的 5 格' }
 
-/** 瞄准类：在地图上点什么（步骤条上没预览时的那一句）；version 是 rules.items（第 2 版火把插在挖开的格子上）。 */
+/**
+ * 瞄准类：在地图上点什么（步骤条上没预览时的那一句）；version 是 rules.items（第 2 版火把插在挖开的格子上）。
+ * 步骤条只有一行（docs/ITEM_UX.md §3.3），最窄的手机放得下 13 个字：照亮几格、谁看得见这些在问号里。
+ */
 export function aimWhat(held: Held, version = 1) {
-  if (held === 'torch') return version >= 2 ? '点一个挖开的格子，照亮周围 9 格' : '点四个格子相交的角，照亮旁边 4 格'
-  return held === 'spyglass' ? '点一格，看看里面是什么' : held === 'key' ? '点试炼密室里的宝库' : '点一格，框住的格子一起挖开'
+  if (held === 'torch') return version >= 2 ? '点一个挖开的格子' : '点四个格子相交的角'
+  return held === 'spyglass' ? '点一格，看看是什么' : held === 'key' ? '点试炼密室里的宝库' : '点一格，框住的一起挖'
 }
 /** 瞄准类的引导弹窗里“怎么点”那一句；mouse 是有鼠标（指着就预览） */
 export function howToAim(held: Held, version = 1, mouse = false) {

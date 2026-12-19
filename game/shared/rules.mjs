@@ -1476,7 +1476,7 @@ function itemEffect(
         const level = torchLevel2(card, index);
         bag.torch -= 1;
         (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name, level, t: now });
-        return { ok: true, card, text: `火把插好了，大家都看得见。它是${TORCH_WORDS_2[level]}（挖开的也算）` };
+        return { ok: true, card, text: `插好了，${TORCH_WORDS_2[level]}` };
       }
       if (Math.floor(index / card.size) < 1 || index % card.size < 1) return { ok: false, message: "火把要插在卡内部四格相交的地方" };
       if (card.closed) return { ok: false, message: "监守者醒了，这张卡已经关闭" };
@@ -1484,7 +1484,7 @@ function itemEffect(
       if (!torchLit(card, index)) return { ok: false, message: "这个角的四格都挖开了，插火把没有用" };
       bag.torch -= 1;
       (card.torches ??= []).push({ at: index, uid: player.uid, name: player.name, t: now });
-      return { ok: true, card, text: `火把插好了，大家都看得见。它是${TORCH_WORDS[torchLevel(card, index)]}` };
+      return { ok: true, card, text: `插好了，${TORCH_WORDS[torchLevel(card, index)]}` };
     }
     case "table": {
       if (bag.table <= 0) return { ok: false, message: "你手里没有附魔台" };

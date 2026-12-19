@@ -181,7 +181,7 @@ test('第 2 版：煤炭、木棍排在火把后面；火把照 3×3（出界的
   c.cells[0] = { kind: 'emerald', uid: 1, name: 'a', at: 1 }
   c.cells[2] = { kind: 'diamond', uid: 0, name: '', at: 1, burn: 1 }
   assert.deepEqual([0, 1, 2, 3].map(index => items.dugCell(c, index)), [true, false, false, false])
-  assert.equal(items.aimWhat('torch', 2), '点一个挖开的格子，照亮周围 9 格')
+  assert.equal(items.aimWhat('torch', 2), '点一个挖开的格子')
   assert.equal(items.howToAim('torch', 1), '在地图上点四个格子相交的角预览，再点一下确认。')
   const about = items.aboutSlot('coal', me, true, 1, null, 2)
   assert.deepEqual(about.count, '3 个')

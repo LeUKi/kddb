@@ -62,6 +62,25 @@ export function digScale(view: Viewport) {
   return Math.min(1, Math.max(0.5, (Math.min(area.width, area.height - LABEL_SPACE * 2) - MARGIN * 2) / CARD_PX))
 }
 
+/** 地图顶上那一行提示多高（v3.css 的 .top-hint、.creeper-tip）：只有一行，放进卡上面留着的那块空里。 */
+export const HINT_PX = 36
+/**
+ * 顶上那一行放在哪（docs/ITEM_UX.md §3.3，2026-12-19 用户：手机上提示盖住最上面一排，挖不到、插不了火把）：
+ * - top 离地图顶边多远：平时 5，矮的画面往上贴，不压第一排格子；
+ * - side 横着又很矮（手机横屏）时卡上面放不下一行，挪到卡左边；
+ * - tight 这一行会和卡上面的区块名字叠在一起，提示在时名字先让开。
+ */
+export function hintPlace(view: Viewport) {
+  const scale = digScale(view)
+  const gap = (areaOf(view).height - CARD_PX * scale) / 2
+  const row = gap + (CARD_BORDER + PAD) * scale
+  return {
+    top: Math.max(0, Math.min(5, Math.floor(row - HINT_PX - 1))),
+    side: view.width > view.height && row < HINT_PX + 1,
+    tight: gap - LABEL_SPACE < HINT_PX + 5,
+  }
+}
+
 /** 附近这一级：固定的缩放，画面大就多看到几块；画面小时缩到窄的那边放得下两块多。 */
 export function midScale(view: Viewport) {
   const area = areaOf(view)
