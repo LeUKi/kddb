@@ -35,6 +35,7 @@ const textures: Record<IconKind, string> = {
   table: 'inventory/enchanting_table.png',
   sculk: 'textures/block/sculk.png',
   flint: 'textures/item/flint_and_steel.png',
+  compass: 'textures/item/compass_16.png',
 }
 
 /** 急迫药水：药水瓶的液体层按急迫的颜色染（游戏里药水图标就是这样画的：液体层乘上效果的颜色）。 */

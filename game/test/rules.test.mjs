@@ -1782,13 +1782,13 @@ const trade = (g, p, card, index, now = later()) => useItem(g, p, { item: "trade
 const scratch = (g, p, card, index, now = later()) => useItem(g, p, { item: "scratch", cardId: card.id, index, now });
 
 describe("流浪商人（rules.merchant，docs/V3_ITEMS.md §28）", () => {
-  it("新开的局才有；末影珍珠长卡时大约 8% 抽中流浪商人（从普通卡里分），这张照旧长普通卡，摊子记一笔；四种差不多一样多", () => {
+  it("新开的局才有；末影珍珠长卡时大约 15% 抽中流浪商人（从普通卡里分），这张照旧长普通卡，摊子记一笔；四种差不多一样多", () => {
     assert.equal(rulesOf({}, 10000).merchant, 1);
     const g = shopGame();
     const seen = { normal: 0, mine: 0, trial: 0 };
     for (let id = 2; id < 4002; id++) seen[newCard(g, id, id, 0).kind ?? "normal"] += 1;
-    // 抽中的那 8% 长的是普通卡（42 + 8），别的区块的比例不变
-    assert.ok(Math.abs(g.shopsDue - 320) < 70 && Math.abs(seen.normal - 2000) < 160, JSON.stringify([g.shopsDue, seen]));
+    // 抽中的那 15% 长的是普通卡（35 + 15），别的区块的比例不变
+    assert.ok(Math.abs(g.shopsDue - 600) < 90 && Math.abs(seen.normal - 2000) < 160, JSON.stringify([g.shopsDue, seen]));
     assert.ok(Math.abs(seen.mine - 1600) < 160 && Math.abs(seen.trial - 400) < 90, JSON.stringify(seen));
     const types = { sell: 0, buy: 0, swap: 0, scratch: 0 };
     for (let id = 2; id < 402; id++) types[newShopCard(g, id, id, 0).shop.type] += 1;

@@ -336,6 +336,36 @@
       "channels": 1,
       "bytes": 1923,
       "sha256": "40159409d4dafc505ea114bc597358a99b50a5d9e5f8018dc2f832d6ae192458"
+    },
+    {
+      "path": "sounds/mob/wandering_trader/appeared1.mp3",
+      "source": "minecraft/sounds/mob/wandering_trader/appeared1.ogg",
+      "sourceSha1": "c1a8ccb4210c8f6cd1c2bc0766097b0de355b516",
+      "sourceBytes": 26806,
+      "bitrate": "64k",
+      "channels": 1,
+      "bytes": 9645,
+      "sha256": "e1e6d4d592a42552e1c2862278f0c567730949ab8a3f3d28c4ed02fe88ea2cb9"
+    },
+    {
+      "path": "sounds/mob/wandering_trader/appeared2.mp3",
+      "source": "minecraft/sounds/mob/wandering_trader/appeared2.ogg",
+      "sourceSha1": "81adad34862b8f9e9479039a04aca78ddd85206c",
+      "sourceBytes": 36095,
+      "bitrate": "64k",
+      "channels": 1,
+      "bytes": 11181,
+      "sha256": "9f1362eb002a45151cab75bcd0bb398e4d54e2e1e645bfcbdec079faf2175656"
+    },
+    {
+      "path": "sounds/random/successful_hit.mp3",
+      "source": "minecraft/sounds/random/successful_hit.ogg",
+      "sourceSha1": "57f50076e7b91b12595a17cf0d38303f979f862b",
+      "sourceBytes": 7815,
+      "bitrate": "64k",
+      "channels": 1,
+      "bytes": 6731,
+      "sha256": "ad5f69784095d5c4d141295e1460fa774857b9e062f9a5abb3a7260b913ba9ab"
     }
   ]
 }

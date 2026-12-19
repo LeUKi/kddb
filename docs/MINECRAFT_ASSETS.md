@@ -49,6 +49,8 @@
 
 同一个 1.21.4 客户端 JAR（核对过 SHA-1，提取完已删）补提取 2 个 PNG，原样放进 `textures/`，记在 `manifest.json`：`textures/item/flint_and_steel.png`（16 × 16，打火石）、`textures/entity/wandering_trader.png`（64 × 64，流浪商人的皮肤；网页只取头的正面 8 × 10 和鼻子 2 × 4，`thumb.ts` 的 `drawTrader`、`Faces.tsx` 的 `TraderFace`）。
 
+当晚又补（定位、绿色火把和流浪商人的声音，`V3_ITEMS.md` §29）：同一个 JAR 再提取 `textures/item/compass_16.png`（16 × 16，指南针指正前方的那一帧，定位按钮的图标），记在 `manifest.json`。音效从 1.21.4 的资源索引按 SHA-1 下载、核对大小和散列，只转成 MP3（单声道 64 kbps）：`mob/wandering_trader/appeared1`、`appeared2`（流浪商人出现）、`random/successful_hit`（射箭命中的“叮”），记在 `sounds/provenance.json`。
+
 ### 2026-11-11 像素字
 
 余量里的个数用原版乱码（§k）盖住，要原版的字形：同一个 1.21.4 客户端 JAR（核对过 SHA-1，提取完已删）补提取 `assets/minecraft/textures/font/ascii.png`（128×128，1 位调色板，原样放进 `textures/font/`，记在 `manifest.json`，现在 111 条）。哪一格是哪个字照 JAR 里的 `font/include/default.json`，抄进 `page/frontend/v3/src/mcfont.ts`，没有另存这个 JSON。

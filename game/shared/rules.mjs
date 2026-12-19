@@ -260,12 +260,13 @@ export const BIOME_NAMES = /** @type {Record<Biome, string>} */ ({ trial: "试�
 const PEARL_ODDS = /** @type {const} */ ([["normal", 50], ["mine", 90], ["trial", 100]]);
 const EYE_ODDS = /** @type {const} */ ([["end", 50], ["deep", 75], ["nether", 100]]);
 /**
- * 有流浪商人的局（rules.merchant，docs/V3_ITEMS.md §28）：末影珍珠长卡时 8% 抽中流浪商人，从普通卡里分：
- * 普通 42、流浪商人 8、废弃矿井 40、试炼密室 10。抽中时这张新卡照旧长一张普通卡（摊子没有格子、没有末影珍珠，
+ * 有流浪商人的局（rules.merchant，docs/V3_ITEMS.md §28）：末影珍珠长卡时 15% 抽中流浪商人，从普通卡里分：
+ * 普通 35、流浪商人 15、废弃矿井 40、试炼密室 10（2026-12-19 以前是 8%，用户说“可以高一点”，§29；正在进行的局
+ * 往后长的卡也按 15%）。抽中时这张新卡照旧长一张普通卡（摊子没有格子、没有末影珍珠，
  * 顶替新卡的话地图会长不动；每张卡一颗珍珠的局里更是几乎没有能顶替的时候），摊子记在 game.shopsDue 上，
  * 下一次没长新卡的挖掘时摆在那张卡旁边（digCell）。
  */
-const PEARL_ODDS_SHOP = /** @type {const} */ ([["normal", 42], ["shop", 50], ["mine", 90], ["trial", 100]]);
+const PEARL_ODDS_SHOP = /** @type {const} */ ([["normal", 35], ["shop", 50], ["mine", 90], ["trial", 100]]);
 /** 试玩局（rules.merchant: 2）：一半抽中流浪商人 */
 const PEARL_ODDS_TRIAL = /** @type {const} */ ([["normal", 20], ["shop", 70], ["mine", 90], ["trial", 100]]);
 /**

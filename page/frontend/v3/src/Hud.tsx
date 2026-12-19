@@ -285,6 +285,7 @@ export function Rules({ onClose, onPractice }: { onClose: () => void; onPractice
           <dt><ItemIcon kind="crystal" size={18} /> 末影水晶</dt><dd>藏在末地宝藏里，一张{rules.endMix === 2 ? '一到两颗' : '一颗'}；踩中扣掉还没领的奖励的 {crystalPercent(rules)}%（TNT 的两倍，盾牌能挡）</dd></> : null}
       </dl> : null}
       <p className="rules-tip">拖动地图平移，滚轮或捏合缩放。点旁边的卡就能换过去，方向键也行；+/- 缩放。全图那一级能看到所有的卡，不能拖动。</p>
+      <p className="rules-tip">地图右下角的指南针是定位：列出绿色火把（周围还有格子没挖开）、还有货的流浪商人、你有钥匙能开的宝库。点一行直接过去，再点一次去下一个。画面边上的箭头也在那里关。</p>
       <p className="rules-tip">工具条浮在地图左下角（横屏在左边）：第 1 格是镐子，数字是还能挖几次；挖到的道具排在后面，放不下时可以滑。金边、大一点的那格是手上拿着的。点一格弹出它的说明。望远镜、火把这类要选位置的道具，第一次用会弹说明，以后点了直接开始；地图顶上会一直显示提示、问号和「取消」，问号能再看说明。手机上点一下预览，再点一下确认；电脑上鼠标指着预览，点一下确认。取消也可以再点它、按 Esc 或点右键。拖动始终是移动地图。电脑上按 1–9 选。</p>
       <div className="rules-actions">
         <button type="button" className="rules-practice" onClick={onPractice}>练习一下</button>

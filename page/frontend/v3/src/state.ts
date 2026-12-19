@@ -3,6 +3,7 @@ import { atom, createStore } from 'jotai'
 import type { HbHongbao } from '../../../hb'
 import { ApiError, GameApi } from './api'
 import { landMs } from './PearlFlight'
+import { freshTorches } from './locate'
 import { play, soundOfResult } from './sound'
 import type { Merge } from './live'
 import { mergeCard, mergeLive, mergeState } from './live'
@@ -275,6 +276,10 @@ const ahead = new Map<number, LiveStep>()
 let gapTimer: ReturnType<typeof setTimeout> | undefined
 let catching: Promise<void> | null = null
 
+/** 绿色火把的“叮”两次之间至少隔这么久（docs/V3_ITEMS.md §29）。 */
+const DING_GAP_MS = 3000
+let dingAt = 0
+
 /** 把合好的整局放进去：别人新开的格子闪一下，新卡长出来，奖池分完了就结束。 */
 function commit(merge: Merge) {
   const before = store.get(gameAtom)
@@ -298,12 +303,19 @@ function commit(merge: Merge) {
     // 别人挖到末影之眼：末地宝藏开了，大家都听得见（轻一些）
     const card = merge.game.cards.find(item => item.id === grown.cardId)
     if (digger !== uid && card?.kind === 'end') play('portal', { volume: 0.6, delay: landMs('eye') })
+    // 流浪商人摆摊：大家都听得见他来了（别人挖出来的轻一些，docs/V3_ITEMS.md §29）
+    if (card?.shop) play('trader', { volume: digger === uid ? 1 : 0.7 })
   }
   // 监守者醒了、岩浆吞了格子：大家都听得见（轻一些）
   if (before) {
     const was = new Map(before.cards.map(card => [card.id, card]))
     if (merge.game.cards.some(card => card.closed && was.get(card.id) && !was.get(card.id)!.closed)) play('warden', { volume: 0.5 })
     else if (merge.opened.some(cell => cell.uid === 0)) play('lava', { volume: 0.5 })
+    // 有人插了绿色火把（周围还有格子能挖）：一声“叮”，大家都听得见；大局里火把很多，几秒内最多响一次
+    if (now - dingAt >= DING_GAP_MS && freshTorches(was, merge.game.cards).length > 0) {
+      dingAt = now
+      play('ding')
+    }
   }
   // 推送、补回来的让奖池分完了（刚打开时就分完的照旧只显示为什么不能挖）
   if (merge.game.over && before && !before.over) gameOver()

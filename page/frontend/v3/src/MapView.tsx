@@ -2,6 +2,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import type { MotionStyle } from 'motion/react'
 import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { CardLabels } from './CardLabels'
 import { useGesture } from '@use-gesture/react'
 import type { Camera, Direction, Level, Viewport, WheelZoom } from './camera'
@@ -22,7 +23,11 @@ import {
 import { Toolbar } from './Toolbar'
 import { aimInfo, anchorFor, torchHoverAtom, applyAt } from './aim'
 import { shapeOf, vaultsLeft } from './items'
-import { isStall } from './shop'
+import { isStall, stallName, STALLS } from './shop'
+import { arrowsAtom, LocateButton, TargetIcon } from './LocateButton'
+import { TraderFace } from './Faces'
+import { layoutMarkers, leftWords, MARKER_HALF, newestTorch, sameTargets, targetsOf } from './locate'
+import type { Target, Targets } from './locate'
 import { Stall, StallBar } from './Stall'
 import { FollowTip, StepBar } from './Tips'
 import { Creeper } from './Creeper'
@@ -38,6 +43,10 @@ const NO_RICH = new Map<number, number>()
 const NO_EYES = new Set<number>()
 const NO_KINDS = new Map<number, Kind>()
 const NO_SET = new Set<number>()
+/** 流浪商人摆摊的提醒留多久（普通新卡的 NEW 是 4 秒，docs/V3_ITEMS.md §29） */
+const STALL_MARKER_MS = 8000
+/** 宽的箭头（绿色火把、商人）离画面边多远：比 NEW、JP 宽，贴得太近会伸出去 */
+const WIDE_INSET = 64
 
 /** 新卡入场：落地（land 毫秒）后从朝着旧卡的那条边一波一波翻出来 */
 interface Entrance { land: number; edge: Direction }
@@ -287,10 +296,11 @@ export function MapView() {
       if (treasure) setJpHold(null)
       else setMarker(card && !fullyOnScreen(card, camera(), view) ? card.id : null)
     }, land)
+    // 流浪商人摆摊的提醒多留一会儿（docs/V3_ITEMS.md §29）
     const timer = window.setTimeout(() => {
       setMarker(null)
       setNewCard(null)
-    }, 4000 + land)
+    }, (card?.shop ? STALL_MARKER_MS : 4000) + land)
     return () => {
       window.clearTimeout(shown)
       window.clearTimeout(timer)
@@ -546,7 +556,9 @@ export function MapView() {
     return { cardId, index, at: fizzle.at }
   }, [fizzle])
   const markerCard = marker === null ? null : cards.find(card => card.id === marker) ?? null
-  const pointer = markerCard && !fullyOnScreen(markerCard, settled, view) ? edgePointer(markerCard, settled, view) : null
+  // 画面边上的箭头能关掉（定位小弹窗里的开关，记在本机，docs/V3_ITEMS.md §29）
+  const arrows = useAtomValue(arrowsAtom)
+  const newPointer = arrows && markerCard && !fullyOnScreen(markerCard, settled, view) ? edgePointer(markerCard, settled, view, markerCard.shop ? WIDE_INSET : undefined) : null
   // JP：还开着的特殊区块（末影之眼开的）没有整张在画面里时，画面边上一直亮着金色的 JP 指着离你最近的那个，
   // 写着区块名（docs/V3_ITEMS.md §17）。“你”是你在的那张卡，没有就是画面正中
   const hereX = focused?.x ?? Math.round((view.width / 2 - settled.x) / settled.scale / SLOT_PX)
@@ -554,10 +566,36 @@ export function MapView() {
   const jpCard = useMemo(() => nearestSpecial(cards, hereX, hereY), [cards, hereX, hereY])
   const setJpTarget = useSetAtom(jpTargetAtom)
   useEffect(() => setJpTarget(jpCard?.id ?? null), [jpCard?.id, setJpTarget])
-  const jpPointer = jpCard && jpCard.id !== jpHold && !fullyOnScreen(jpCard, settled, view) ? edgePointer(jpCard, settled, view) : null
+  const jpEdge = arrows && jpCard && jpCard.id !== jpHold && !fullyOnScreen(jpCard, settled, view) ? edgePointer(jpCard, settled, view) : null
   // JP 一直挂在页面上，不指的时候只是藏起来：以前每次藏起再出来都重新建一个，光又从头扫一遍，
   // 别人一直在挖、新的宝藏卡一张张长出来时它就一直在动（2026-11-11 量过）
   const jpLast = useRef<{ x: number; y: number; angle: number } | null>(null)
+
+  // 定位（docs/V3_ITEMS.md §29）：绿色火把、流浪商人、宝库在哪，用整局现算；别人每挖一下整局换一份，
+  // 名单没变就还是上一份（右下角的按钮和小弹窗不跟着重画）
+  const lastTargets = useRef<Targets | null>(null)
+  const targets = useMemo(() => {
+    const next = targetsOf(cards, me)
+    if (lastTargets.current && sameTargets(lastTargets.current, next)) return lastTargets.current
+    lastTargets.current = next
+    return next
+  }, [cards, me])
+  const goToTarget = useCallback((target: Target) => {
+    const card = cards.find(item => item.id === target.cardId)
+    if (card) goToCard(card, 2)
+  }, [cards, goToCard])
+  // 绿色火把的箭头：指最新插的那个（周围还有格子能挖），它挖完了就灭，不往回找更早的；不能挖的人（领了、
+  // 镐子用完、结束了）不指。它那张卡整张在画面里时不用指
+  const torchTarget = blocked || me?.status !== 'playing' ? null : newestTorch(targets.torch)
+  const torchCard = torchTarget ? cards.find(card => card.id === torchTarget.cardId) ?? null : null
+  const torchEdge = arrows && torchCard && !fullyOnScreen(torchCard, settled, view) ? edgePointer(torchCard, settled, view, WIDE_INSET) : null
+  // 箭头最后放在哪：放大到单张卡时不压在这张卡的格子上（手机上卡几乎占满宽度，贴边的箭头会盖住最外一列、
+  // 点不到），挤在一起时错开，JP 先放，绿色火把、新卡（摊子）让开
+  const area = viewArea(view)
+  const half = (CARD_PX * settled.scale) / 2
+  const middle = focused ? centerOf(focused) : null
+  const cardBox = level === 2 && middle ? { left: middle.x * settled.scale + settled.x - half, top: middle.y * settled.scale + settled.y - half, right: middle.x * settled.scale + settled.x + half, bottom: middle.y * settled.scale + settled.y + half } : null
+  const [jpPointer, torchPointer, pointer] = layoutMarkers([jpEdge, torchEdge, newPointer], { left: area.left, top: 0, right: view.width, bottom: area.height }, cardBox, MARKER_HALF)
   if (jpPointer) jpLast.current = jpPointer
   const jpAt = jpPointer ?? jpLast.current
 
@@ -696,10 +734,24 @@ export function MapView() {
       <MyBubble />
       {entrance?.flight ? <PearlFlight key={newCard?.at} from={entrance.flight.from} to={entrance.flight.to} variant={entrance.flight.variant} /> : null}
     </motion.div>
-    {pointer && markerCard ? <button type="button" className="new-marker" style={{ left: pointer.x, top: pointer.y }}
-      onClick={() => { goToCard(markerCard, level === 0 ? 1 : level); setMarker(null) }} aria-label="新长出的卡，点一下移过去">
-      <span className="new-arrow" style={{ transform: `rotate(${pointer.angle}deg)` }}>➜</span>
-      <span>NEW</span>
+    {pointer && markerCard ? (markerCard.shop
+      // 流浪商人摆摊：商人的脸和哪种商人，摊子的颜色；点了直接到摊子上
+      ? <button type="button" className="new-marker is-stall" style={{ left: pointer.x, top: pointer.y, '--stall': STALLS[markerCard.shop.type].color } as CSSProperties}
+        onClick={() => { goToCard(markerCard, 2); setMarker(null) }} aria-label={`${stallName(markerCard.shop)}来了，点一下过去`}>
+        <TraderFace size={20} />
+        <span>{STALLS[markerCard.shop.type].name}</span>
+        <span className="new-arrow" style={{ transform: `rotate(${pointer.angle}deg)` }}>➜</span>
+      </button>
+      : <button type="button" className="new-marker" style={{ left: pointer.x, top: pointer.y }}
+        onClick={() => { goToCard(markerCard, level === 0 ? 1 : level); setMarker(null) }} aria-label="新长出的卡，点一下移过去">
+        <span className="new-arrow" style={{ transform: `rotate(${pointer.angle}deg)` }}>➜</span>
+        <span>NEW</span>
+      </button>) : null}
+    {torchPointer && torchCard && torchTarget ? <button key={torchTarget.key} type="button" className="torch-marker" style={{ left: torchPointer.x, top: torchPointer.y }}
+      onClick={() => goToCard(torchCard, 2)} aria-label={`有人插了绿色火把，周围${leftWords(torchTarget)}没挖开，点一下过去`}>
+      <TargetIcon kind="torch" size={26} />
+      <span>{leftWords(torchTarget)}</span>
+      <span className="new-arrow" style={{ transform: `rotate(${torchPointer.angle}deg)` }}>➜</span>
     </button> : null}
     {jpAt && jpCard ? <button type="button" className={`jp-marker${jpPointer ? '' : ' is-hidden'}`} style={{ left: jpAt.x, top: jpAt.y }}
       onClick={() => goToCard(jpCard, 2)} aria-label={`${regionName(jpCard)}开着，点一下过去`} aria-hidden={!jpPointer} tabIndex={jpPointer ? 0 : -1}>
@@ -707,9 +759,13 @@ export function MapView() {
       <span className="new-arrow" style={{ transform: `rotate(${jpAt.angle}deg)` }}>➜</span>
     </button> : null}
     {wheel ? <EmoteWheel x={wheel.x} y={wheel.y} width={stage.current?.clientWidth ?? 0} height={stage.current?.clientHeight ?? 0} onPick={throwAt} onClose={closeWheel} /> : null}
-    {/* 右下角竖着一列，半透明：扔表情，下面是缩放 */}
+    {/* 右下角竖着一列，半透明：定位、扔表情，下面是缩放 */}
     <div className="map-float">
-      <EmoteButton />
+      {/* 定位和表情：电脑上竖着排，手机上横着排（竖着三样会压到卡右下角那一格） */}
+      <div className="float-pair">
+        <LocateButton targets={targets} here={{ x: hereX, y: hereY }} onGo={goToTarget} />
+        <EmoteButton />
+      </div>
       <div className="zoom zoom-float" role="group" aria-label="缩放">
         <button type="button" onClick={() => changeLevel(1)} disabled={level === 2} aria-label="放大">＋</button>
         <span>{level === 2 ? '单张' : level === 1 ? '附近' : '全图'}</span>

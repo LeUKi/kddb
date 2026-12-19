@@ -10,6 +10,8 @@ export type Sound =
   | 'spyglass' | 'throw' | 'teleport' | 'eye' | 'portal' | 'claim' | 'click'
   // 有道具栏的局（docs/V3_ITEMS.md）
   | 'fuse' | 'chest' | 'enchant' | 'lava' | 'warden' | 'vault' | 'pop'
+  // 流浪商人摆摊、有人插了绿色火把（docs/V3_ITEMS.md §29）
+  | 'trader' | 'ding'
 
 /** 每种动作用哪几个文件（随机挑一个）、多响、音高上下浮动多少（像游戏里一样不完全一样）。 */
 const SOUNDS: Record<Sound, { files: string[]; volume: number; pitch?: number }> = {
@@ -36,6 +38,8 @@ const SOUNDS: Record<Sound, { files: string[]; volume: number; pitch?: number }>
   warden: { files: ['mob/warden/emerge'], volume: 0.45 },
   vault: { files: ['block/vault/open_shutter'], volume: 0.5 },
   pop: { files: ['random/pop'], volume: 0.4, pitch: 0.2 },
+  trader: { files: ['mob/wandering_trader/appeared1', 'mob/wandering_trader/appeared2'], volume: 0.5 },
+  ding: { files: ['random/successful_hit'], volume: 0.4 },
 }
 
 /** 全部声音文件（几种动作共用的只下一次）。 */

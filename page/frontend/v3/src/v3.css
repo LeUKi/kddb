@@ -235,6 +235,12 @@ button.eye-status { cursor: pointer; }
 /* NEW：新卡在镜头外时，屏幕边上闪几下，指过去 */
 .new-marker { position: absolute; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 5px 10px; color: #1b1408; font-weight: 800; font-size: 13px; background: linear-gradient(#f1c57f, #d79b4f); border: 0; border-radius: 999px; box-shadow: 0 0 18px #e9b56b99; transform: translate(-50%, -50%); animation: marker-flash .6s ease-in-out 6 alternate, marker-out .4s ease-in 3.6s forwards; }
 .new-arrow { display: inline-block; }
+/* 流浪商人摆摊的提醒（docs/V3_ITEMS.md §29）：商人的脸和哪种商人，摊子的颜色，留 8 秒 */
+.new-marker.is-stall { gap: 6px; padding: 4px 10px 4px 7px; color: #fff; background: var(--stall, #3d8a4b); box-shadow: 0 0 18px color-mix(in srgb, var(--stall, #3d8a4b) 70%, transparent), inset 0 0 0 2px #ffffff59; animation: marker-flash .6s ease-in-out 6 alternate, marker-out .4s ease-in 7.6s forwards; }
+/* 绿色火把的箭头：指最新插的那个，写周围还有几格能挖；一直亮着（它挖完了才灭），刚出来时闪几下就停 */
+.torch-marker { position: absolute; z-index: 4; display: flex; align-items: center; gap: 5px; padding: 4px 10px 4px 7px; color: #0d3b16; font-weight: 800; font-size: 13px; white-space: nowrap; background: linear-gradient(#b3f0b9, #6fcf7c); border: 0; border-radius: 999px; box-shadow: 0 0 18px #7fe08c99, inset 0 0 0 2px #e3ffe6; transform: translate(-50%, -50%); cursor: pointer; animation: marker-flash .5s ease-in-out 4 alternate; }
+.torch-marker .item-icon { flex: none; margin: -6px -6px -6px -7px; filter: drop-shadow(0 0 1px #0d3b16); }
+.item-icon.is-glow { filter: drop-shadow(0 0 2px #7dff8d) drop-shadow(0 0 4px #4fe36499); }
 @keyframes marker-flash { from { opacity: 1; } to { opacity: .35; } }
 @keyframes marker-out { to { opacity: 0; } }
 
@@ -246,6 +252,8 @@ button.eye-status { cursor: pointer; }
 /* 缩放按钮：地图右下角竖着一列，半透明，不占一整行 */
 /* 右下角竖着一列：扔表情的按钮在上，缩放在下（Peers.tsx EmoteButton） */
 .map-float { position: absolute; right: 10px; bottom: 10px; z-index: 7; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+/* 定位和表情两个按钮：电脑上竖着排，手机上横着排（下面 480px 那一段） */
+.float-pair { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .zoom-float { flex-direction: column; gap: 4px; padding: 4px; background: #11171d8c; border: 1px solid #ffffff14; border-radius: 12px; }
 .zoom-float button { width: 36px; height: 36px; font-size: 18px; line-height: 1; background: #242d34b3; border-color: #56636b99; }
 .zoom-float span { min-width: 0; font-size: 11px; line-height: 1.4; }
@@ -408,6 +416,8 @@ button.eye-status { cursor: pointer; }
   .map-float { right: 6px; bottom: 6px; gap: 6px; }
   .zoom-float { gap: 3px; padding: 3px; }
   .emote-toggle { width: 40px; height: 40px; }
+  /* 手机上卡几乎占满宽度：定位和表情横着排在卡下面的空白里，竖着排会压到卡右下角那一格 */
+  .float-pair { flex-direction: row; gap: 6px; }
   .zoom-float button { width: 32px; height: 32px; font-size: 16px; }
   .zoom-float span { display: none; }
   /* 底栏固定几行：奖池和人数一行，截止和收益一行，开了末地宝藏再一行；长了省略，不换行（高度一变，地图就重新对准） */
@@ -878,6 +888,22 @@ button.effect-body { cursor: pointer; }
 .heat-dig { display: inline-block; width: 16px; height: 16px; background: var(--tool-pick) no-repeat center / 100% 100%; image-rendering: pixelated; }
 @keyframes heat-pulse { 0% { scale: 1; } 30% { scale: 1.4; } 100% { scale: 1; } }
 
+/* 定位按钮和它的小弹窗（docs/V3_ITEMS.md §29）：和扔表情的按钮一个样子，小弹窗在它左边 */
+.locate-float { position: relative; }
+.locate-toggle { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: #242d34b3; border: 1px solid #56636b99; border-radius: 12px; cursor: pointer; }
+.locate-toggle[aria-expanded="true"] { border-color: #8fe39a; }
+@media (hover: hover) { .locate-toggle:hover { border-color: #8a979f; } }
+.locate-panel { position: absolute; right: calc(100% + 8px); bottom: 0; width: 184px; padding: 6px; color: var(--ink); background: #11171df2; border: 1px solid #ffffff1f; border-radius: 14px; box-shadow: 0 8px 24px #0009; }
+.locate-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 8px; color: inherit; font: inherit; font-size: 14px; text-align: left; background: none; border: 0; border-radius: 10px; cursor: pointer; }
+.locate-row:active { background: #ffffff24; }
+@media (hover: hover) { .locate-row:hover { background: #ffffff14; } }
+.locate-icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; }
+.locate-icon .item-icon { margin: -1px; }
+.locate-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.locate-tip { margin: 4px 8px 3px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.locate-tip.is-empty { margin: 8px 8px 6px; font-size: 12px; }
+.locate-switch input { width: 16px; height: 16px; margin: 0; accent-color: #8fe39a; }
+.locate-switch { display: flex; align-items: center; gap: 6px; min-height: 36px; margin-top: 2px; padding: 4px 8px 2px; color: var(--muted); font-size: 12px; border-top: 1px solid #ffffff14; cursor: pointer; }
 .emote-float { position: relative; }
 .emote-toggle { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: #242d34b3; border: 1px solid #56636b99; border-radius: 12px; cursor: pointer; }
 @media (hover: hover) { .emote-toggle:hover { border-color: #8a979f; } }

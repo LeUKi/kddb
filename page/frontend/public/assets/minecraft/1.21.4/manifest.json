@@ -903,6 +903,14 @@
       "sha256": "cdb39102044e3bf4f15adceec509117848fb191752baaf0c643db1280e62d343",
       "width": 64,
       "height": 64
+    },
+    {
+      "path": "textures/item/compass_16.png",
+      "source": "assets/minecraft/textures/item/compass_16.png",
+      "bytes": 212,
+      "sha256": "0b14eabd82b84a1273057baac58cff50279329e15260b16b711e5a49ffdc56a4",
+      "width": 16,
+      "height": 16
     }
   ],
   "source": "Mojang Minecraft Java Edition client JAR; unchanged extracted bytes",
