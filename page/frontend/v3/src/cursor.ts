@@ -17,6 +17,7 @@ const CURSORS: Record<string, [string, Mode]> = {
   spyglass: ['textures/item/spyglass.png', 'plain'],
   torch: ['textures/block/torch.png', 'plain'],
   key: ['textures/item/trial_key.png', 'plain'],
+  flint: ['textures/item/flint_and_steel.png', 'plain'],
 }
 
 /** 道具的小图标（16 像素）：冷却时变灰，附魔镐带紫光。 */

@@ -10,7 +10,7 @@ export const KIND_NAMES: Record<Kind, string> = {
   coal: '煤炭', stick: '木棍', map: '藏宝图', potion: '急迫药水', key: '试炼钥匙', vault: '宝库', deco: '装饰',
   lava: '岩浆', debris: '远古残骸', cobweb: '蜘蛛网', spawner: '刷怪笼', minecart: '箱子矿车', ender: '末影箱',
 }
-/** 区块（docs/V3_ITEMS.md §2）：末地宝藏、试炼密室、废弃矿井、下界、深暗之域；普通卡没有 */
+/** 区块（docs/V3_ITEMS.md §2）：末地宝藏、试炼密室、废弃矿井、下界、深暗之域；普通卡没有。流浪商人的卡（'shop'，§28）不在这里 */
 export type Biome = 'end' | 'trial' | 'mine' | 'nether' | 'deep'
 export const BIOME_NAMES: Record<Biome, string> = { end: '末地宝藏', trial: '试炼密室', mine: '废弃矿井', nether: '下界', deep: '深暗之域' }
 /**
@@ -22,14 +22,29 @@ export interface Torch { at: number; level: 0 | 1 | 2 | 3; name: string; v?: 2; 
 /** 附魔镐的形状 */
 export type Shape = 'h' | 'v' | 'x'
 
+/**
+ * 流浪商人（docs/V3_ITEMS.md §28，rules.merchant 的局）：能交易的东西，money 是待领取的钱（多少个最小单位），dig 是镐子的次数。
+ */
+export type Good = 'money' | 'dig' | 'torch' | 'coal' | 'stick' | 'spyglass' | 'map' | 'shield' | 'key' | 'table' | 'flint' | 'ender' | 'potion'
+/** 摊子上的一行：给出 give、得到 get（东西和数量），还能成交 left 次 */
+export interface TradeRow { give: [Good, number]; get: [Good, number]; left: number }
+/** 刮刮卡里是什么（cash 是 5 份小奖） */
+export type Prize = 'coal' | 'torch' | 'spyglass' | 'map' | 'dig' | 'shield' | 'table' | 'flint' | 'cash'
+/**
+ * 摊子：sell 杂货商（用待领取的买）、buy 回收商（卖给他）、swap 换货商（东西换东西），都是几行；
+ * scratch 刮刮乐：price 一张多少，sold 哪几张卖出了（每张里是什么不发）。
+ */
+export type PublicShop = { type: 'sell' | 'buy' | 'swap'; rows: TradeRow[] } | { type: 'scratch'; price: number; sold: (0 | 1)[] }
+
 /** 谁吵醒了深暗之域的监守者、被抢走多少（at：什么时候，新的游戏站才有） */
 export interface WokeBy { uid: number; name: string; amount: number; at?: number }
 /** burn：被岩浆吞掉的格子（uid 0），翻开给大家看一下，之后就是岩浆 */
 export interface OpenCell { kind: Kind; uid: number; name: string; at: number; burn?: 1 }
 export interface PublicCard {
   id: number; x: number; y: number; size: 3 | 5 | 6 | 7
-  /** 区块；普通卡没有 */
-  kind?: Biome
+  /** 区块；普通卡没有。'shop' 是流浪商人的卡：没有能挖的格子，shop 是摊子 */
+  kind?: Biome | 'shop'
+  shop?: PublicShop
   /** 不能挖的格子（装饰、宝库、开局的岩浆），大家都看得见 */
   fixed?: Record<string, 'deco' | 'vault' | 'lava'>
   /** 宝库还能开几次 */
@@ -85,6 +100,8 @@ export interface Rules {
   step?: string
   /** 余量提示（docs/V3_ITEMS.md §25）：'hide' 是发红包的人选了不显示，卡上没有 left；旧局和选了显示的没有这一项 */
   hint?: 'hide'
+  /** 1：流浪商人和打火石（2026-12-19 起开的局，docs/V3_ITEMS.md §28）；旧局没有 */
+  merchant?: 1
 }
 export interface PublicGame {
   seq: number; rules: Rules; pool: number; left: number
@@ -97,8 +114,10 @@ export interface DigResult {
   blocked: boolean; text: string; newCardId: number | null
   /** 挖到末影珍珠、末影之眼、箱子矿车另得的一样道具（rules.loot 的局，docs/V3_ITEMS.md §19） */
   loot?: Loot
+  /** 打火石炸开的：第几个 TNT 炸的（从 1 起），网页一波一波放（§28） */
+  wave?: number
 }
-export type Loot = 'spyglass' | 'map' | 'key' | 'table' | 'ender' | 'potion' | 'torch'
+export type Loot = 'spyglass' | 'map' | 'key' | 'table' | 'ender' | 'potion' | 'torch' | 'flint'
 export interface Me {
   chances: number; shield: boolean; peeks: Peek[]; points: number; digs: number
   /** 有道具栏的局：几面盾牌、几个望远镜；旧局没有（盾牌只看 shield） */
@@ -107,7 +126,7 @@ export interface Me {
   /** 还要等多少毫秒才能再挖（游戏站算好的，不受时钟差影响） */
   coolingMs?: number
   /** 有道具栏的局（docs/V3_ITEMS.md §4）：主动道具 */
-  items?: { torch: number; map: number; potion: number; ender: number; table: number; key: number; pick: Record<Shape, number> }
+  items?: { torch: number; map: number; potion: number; ender: number; table: number; key: number; flint?: number; pick: Record<Shape, number> }
   coal?: number; stick?: number; poison?: number
   /** 末影箱里存着的分（领取时一起算） */
   chest?: number
@@ -123,8 +142,8 @@ export interface Me {
 /** drained：不在的时候苦力怕炸掉的（回来时游戏站先算掉） */
 export interface State { game: PublicGame; me: Me; blocked: string | null; drained?: number }
 
-/** 逐格记录：挖到什么（k）、这一格加减多少分（a）、挖完手里多少分（p）、盾牌挡住了（b）。 */
-export interface Step { k: Kind | 'poison' | 'creeper' | 'warden' | 'ender' | 'vault'; a: number; p: number; b?: 1 }
+/** 逐格记录：挖到什么（k）、这一格加减多少分（a）、挖完手里多少分（p）、盾牌挡住了（b）、打火石炸掉的危险（f，没伤到人）；trade 是和流浪商人的一笔买卖。 */
+export interface Step { k: Kind | 'poison' | 'creeper' | 'warden' | 'ender' | 'vault' | 'trade'; a: number; p: number; b?: 1; f?: 1 }
 export interface TopEntry { uid: number; name: string; points: number }
 /** 收益卡（game/shared/rules.mjs 的 summaryOf）。 */
 export interface Summary {
@@ -148,8 +167,10 @@ export interface LiveCell {
   /** 有道具栏的局：这张卡的火把（变了颜色、灭了）、被岩浆吞掉的格子、噪音、监守者醒了 */
   torches?: Torch[]; burned?: { index: number; kind: Kind }[]; noise?: number; noiseAt?: number; closed?: boolean; wokeBy?: WokeBy
   vaults?: Record<string, number>
+  /** 打火石炸开的：第几个 TNT 炸的（§28） */
+  wave?: number
 }
-/** 火把插上、宝库开了：整张卡换一下（不带序号） */
+/** 火把插上、宝库开了、流浪商人的摊子成交了一笔：整张卡换一下（不带序号） */
 export interface LiveCard { type: 'card'; card: PublicCard; left?: number; over?: boolean }
 export interface LiveDig { type: 'dig'; seq: number; card: PublicCard; newCard: PublicCard | null; feed: FeedItem; left: number; over: boolean; stats: Stats }
 export type LiveStep = LiveCell | LiveDig

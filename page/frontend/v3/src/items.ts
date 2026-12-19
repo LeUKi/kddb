@@ -5,7 +5,7 @@ import type { Me, PublicCard, Shape } from './types'
 
 /** 工具条上的一格。镐子固定在最前面；被动的排在一道线后面。 */
 export type Slot =
-  | 'pickaxe' | 'pick-h' | 'pick-v' | 'pick-x' | 'spyglass' | 'torch' | 'key' | 'map' | 'potion' | 'ender' | 'table'
+  | 'pickaxe' | 'pick-h' | 'pick-v' | 'pick-x' | 'spyglass' | 'flint' | 'torch' | 'key' | 'map' | 'potion' | 'ender' | 'table'
   | 'shield' | 'coal' | 'stick' | 'poison'
 
 /**
@@ -15,15 +15,15 @@ export type Slot =
 export type Use = 'base' | 'cell' | 'box' | 'corner' | 'vault' | 'confirm' | 'dialog' | 'passive'
 
 /** 拿在手上的道具（对格子用的那几种） */
-export type Held = 'pick-h' | 'pick-v' | 'pick-x' | 'spyglass' | 'torch' | 'key'
+export type Held = 'pick-h' | 'pick-v' | 'pick-x' | 'spyglass' | 'flint' | 'torch' | 'key'
 
 export const SLOT_USE: Record<Slot, Use> = {
-  pickaxe: 'base', 'pick-h': 'box', 'pick-v': 'box', 'pick-x': 'box', spyglass: 'cell', torch: 'corner', key: 'vault',
+  pickaxe: 'base', 'pick-h': 'box', 'pick-v': 'box', 'pick-x': 'box', spyglass: 'cell', flint: 'cell', torch: 'corner', key: 'vault',
   map: 'confirm', potion: 'confirm', ender: 'dialog', table: 'dialog', shield: 'passive', coal: 'passive', stick: 'passive', poison: 'passive',
 }
 
 export const SLOT_NAMES: Record<Slot, string> = {
-  pickaxe: '镐子', 'pick-h': '附魔镐 · 横三格', 'pick-v': '附魔镐 · 竖三格', 'pick-x': '附魔镐 · 十字', spyglass: '望远镜', torch: '火把',
+  pickaxe: '镐子', 'pick-h': '附魔镐 · 横三格', 'pick-v': '附魔镐 · 竖三格', 'pick-x': '附魔镐 · 十字', spyglass: '望远镜', flint: '打火石', torch: '火把',
   key: '试炼钥匙', map: '藏宝图', potion: '急迫药水', ender: '末影箱', table: '附魔台', shield: '盾牌', coal: '煤炭', stick: '木棍', poison: '中毒',
 }
 
@@ -31,7 +31,7 @@ export const isHeld = (slot: Slot): slot is Held => ['box', 'cell', 'corner', 'v
 
 /** 每一格画什么图标（附魔镐是镐子加形状小图） */
 export const SLOT_ICONS: Record<Slot, IconKind> = {
-  pickaxe: 'pickaxe', 'pick-h': 'pickaxe', 'pick-v': 'pickaxe', 'pick-x': 'pickaxe', spyglass: 'spyglass', torch: 'torch', key: 'key',
+  pickaxe: 'pickaxe', 'pick-h': 'pickaxe', 'pick-v': 'pickaxe', 'pick-x': 'pickaxe', spyglass: 'spyglass', flint: 'flint', torch: 'torch', key: 'key',
   map: 'map', potion: 'potion', ender: 'ender', table: 'table', shield: 'shield', coal: 'coal', stick: 'stick', poison: 'spawner',
 }
 
@@ -58,6 +58,7 @@ export function aboutSlot(slot: Slot, me: Me, items: boolean, interval: number, 
     case 'pickaxe': return { count: `还剩 ${me.chances} 次`, words: blocked ?? '点没挖开的格子就能挖。', rule: !blocked && interval > 1 ? `两次之间至少隔 ${interval} 秒。` : undefined }
     case 'pick-h': case 'pick-v': case 'pick-x': return { count: `还能用 ${count} 次`, words: `一下挖开${SHAPE_WORDS[shapeOf(slot)!]}。` }
     case 'spyglass': return { count: `还有 ${count} 个`, words: '看一格下面是什么，只有你看得见。' }
+    case 'flint': return { count: `还有 ${count} 个`, words: '点一格没挖开的格子。这一格是 TNT，就炸开它周围的 9 格，都归你，TNT 不扣；炸到的 TNT 接着炸。', rule: '这一格不是 TNT，打火石就用掉了，格子不会挖开。' }
     case 'torch': return v2
       ? { count: count > 0 ? `还有 ${count} 个` : '还没有', words: `${count > 0 ? '' : `还没有火把。煤炭和木棍各挖到一个，会自动做成${made === 1 ? '一个' : ` ${made} 个`}。`}插在挖开的格子上，照亮周围 9 格，大家都看得见。`,
         rule: '颜色表示这 9 格里有几个 TNT、末影水晶和刷怪笼，挖开的也算。' }
@@ -86,6 +87,7 @@ const SHAPE_WORDS: Record<Shape, string> = { h: '横着的 3 格', v: '竖着的
  */
 export function aimWhat(held: Held, version = 1) {
   if (held === 'torch') return version >= 2 ? '点一个挖开的格子' : '点四个格子相交的角'
+  if (held === 'flint') return '点一格，是 TNT 就炸开'
   return held === 'spyglass' ? '点一格，看看是什么' : held === 'key' ? '点试炼密室里的宝库' : '点一格，框住的一起挖'
 }
 /** 瞄准类的引导弹窗里“怎么点”那一句；mouse 是有鼠标（指着就预览） */
@@ -218,6 +220,7 @@ export function slotsOf(me: Me, items: boolean, version = items ? 1 : 0): { acti
       if (owned.pick.x > 0) active.push('pick-x')
     }
     if ((me.spyglasses ?? 0) > 0) active.push('spyglass')
+    if ((owned?.flint ?? 0) > 0) active.push('flint')
     if (owned) {
       // 火把一直在（没有时是灰的 0）：看得出这局能做火把（2026-11-11 用户转述的反馈）
       active.push('torch')
@@ -260,20 +263,24 @@ export function countOf(me: Me, slot: Slot): number {
  * 这一下挖完，这一局就挖不动了吗（docs/V3_ITEMS.md §13 最后一下）：镐子、附魔镐只剩这一下，手里也没有附魔台。
  * by 是用什么挖：镐子，或者某一种附魔镐。
  */
-export function isLastDig(me: Me, by: 'pickaxe' | Shape) {
+export function isLastDig(me: Me, by: 'pickaxe' | Shape | 'flint') {
   const pick = me.items?.pick
   const picks = pick ? pick.h + pick.v + pick.x : 0
+  const flints = me.items?.flint ?? 0
   if ((me.items?.table ?? 0) > 0) return false
+  // 手里的打火石也能接着用（点中 TNT 炸开一片）
+  if (by === 'flint') return me.chances <= 0 && picks === 0 && flints === 1
+  if (flints > 0) return false
   return by === 'pickaxe' ? me.chances === 1 && picks === 0 : me.chances <= 0 && picks === 1
 }
 /** 最后一下之前还没用、还用得上的：钥匙开宝库，望远镜、火把、藏宝图帮着挑这最后一格。 */
 export const LEFTOVER_SLOTS: Slot[] = ['key', 'spyglass', 'torch', 'map']
 export const leftoversOf = (me: Me) => LEFTOVER_SLOTS.filter(slot => countOf(me, slot) > 0)
 
-/** 镐子和附魔镐都用完了、手里也没有附魔台（换得到附魔镐）：这一局挖不动了（游戏站的 canDig）。 */
+/** 镐子和附魔镐都用完了、手里也没有附魔台（换得到附魔镐）和打火石：这一局挖不动了（游戏站的 canDig）。 */
 export function outOfPicks(me: Me) {
   const pick = me.items?.pick
-  return me.chances <= 0 && (!pick || pick.h + pick.v + pick.x <= 0) && (me.items?.table ?? 0) <= 0
+  return me.chances <= 0 && (!pick || pick.h + pick.v + pick.x <= 0) && (me.items?.table ?? 0) <= 0 && (me.items?.flint ?? 0) <= 0
 }
 
 /**

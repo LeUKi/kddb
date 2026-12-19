@@ -3,10 +3,10 @@
 // 监守者什么时候关了这张卡。进行中只有公开的；结束后（ended）加每张卡的底牌、每一挖手上变了多少
 // （a）和挖完手上多少（p，含末影箱）、种子。每挖的 log:<seq> 从 v3 第一天就有，所以以前的局都能放。
 
-import { budgetLeft, publicTorches } from "../shared/rules.mjs";
+import { budgetLeft, publicShop, publicTorches } from "../shared/rules.mjs";
 
-/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2 已经被 x-hb-origin 那次的缓存键用过；3：火把 */
-export const REPLAY_FORMAT = 3;
+/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2 已经被 x-hb-origin 那次的缓存键用过；3：火把；4：流浪商人的卡（shop）、打火石（v 是 flint、f） */
+export const REPLAY_FORMAT = 4;
 
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */
@@ -14,12 +14,12 @@ export const REPLAY_FORMAT = 3;
 /** 一挖的记录（room.mjs 存的 log:<seq>；text 是动态里那句公开的话，2026-12-03 起才有） @typedef {{ seq: number, uid: number, cardId: number, index: number, at: number, via?: string, text?: string, l?: number }} Log */
 /**
  * 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 用的道具（附魔镐）、x 动态里那句公开的话、l 挖完奖池还剩多少（这两样新局才有）；
- * 结束后 a、p（没有逐格记录的人没有）、b（盾牌挡住了）。
- * @typedef {{ s: number, u: number, c: number, i: number, k: Kind, t: number, v?: string, x?: string, l?: number, a?: number, p?: number, b?: 1 }} ReplayDig
+ * 结束后 a、p（没有逐格记录的人没有）、b（盾牌挡住了）、f（打火石炸掉的危险，没伤到人）。
+ * @typedef {{ s: number, u: number, c: number, i: number, k: Kind, t: number, v?: string, x?: string, l?: number, a?: number, p?: number, b?: 1, f?: 1 }} ReplayDig
  */
 
-/** 不是挖一格的逐格记录：中毒算进下一挖，监守者算进上一挖，别的（苦力怕、末影箱、宝库）不算哪一挖的。 */
-const NOT_A_DIG = new Set(["creeper", "ender", "vault"]);
+/** 不是挖一格的逐格记录：中毒算进下一挖，监守者算进上一挖，别的（苦力怕、末影箱、宝库、和流浪商人的买卖）不算哪一挖的。 */
+const NOT_A_DIG = new Set(["creeper", "ender", "vault", "trade"]);
 
 /**
  * @param {Game} game
@@ -83,6 +83,9 @@ export function replayOf(game, logs, players) {
         ...(card.fixed ? { fixed: card.fixed } : {}),
         ...(card.rails ? { rails: card.rails } : {}),
         ...(card.fromEye ? { fromEye: true } : {}),
+        // 流浪商人的摊子：摆的什么、什么价（长出来就定了）；各还剩几份是最后的样子，买卖没有逐笔记录，导播台不放。
+        // 结束后加每张刮刮卡里是什么
+        ...(card.shop ? { shop: { ...publicShop(card.shop), ...(ended && card.shop.type === "scratch" ? { tickets: card.shop.tickets } : {}) } } : {}),
         born: born.get(card.id) ?? 0,
         ...(burned.length > 0 ? { burned } : {}),
         ...(closedAt !== undefined ? { closedAt } : {}),
@@ -172,6 +175,7 @@ export function amountsOf(digs, players) {
       dig.a = pending + step.a;
       dig.p = step.p;
       if (step.b) dig.b = 1;
+      if (step.f) dig.f = 1;
       pending = 0;
       at += 1;
     }

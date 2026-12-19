@@ -1,5 +1,6 @@
 import { CARD_BORDER, CARD_PX, cellPx, GAP, PAD } from './camera'
 import { isBulb, RAIL_TEXTURE, railOf, sculkOf } from './layout'
+import { stallLeft, STALLS } from './shop'
 import type { Kind, PublicCard } from './types'
 
 // 缩略图（远处、全图时，docs/V3_MAP.md §6）：一张卡画进一块小画布，和格子画得一样——
@@ -38,6 +39,34 @@ export const ICONS: Partial<Record<Kind | 'pickaxe', string>> = {
   vault: 'inventory/vault.png',
 }
 const STONE = 'textures/block/stone.png'
+/** 流浪商人的实体贴图（64×64）：正面的头在 8,8 起 8×10（带兜帽），鼻子在 26,2 起 2×4 */
+export const TRADER = 'textures/entity/wandering_trader.png'
+
+/**
+ * 流浪商人的脸（docs/V3_ITEMS.md §28）：头 8×10，鼻子从第 7 行垂到头下面一行；画在 (x, y) 起、高 height 的地方
+ * （宽是高的 0.8）。缺图返回 false。
+ */
+export function drawTrader(context: CanvasRenderingContext2D, x: number, y: number, height: number) {
+  const img = image(TRADER)
+  if (!img) return false
+  const unit = height / 10
+  context.imageSmoothingEnabled = false
+  context.drawImage(img, 8, 8, 8, 10, x, y, unit * 8, unit * 10)
+  context.drawImage(img, 26, 2, 2, 4, x + unit * 3, y + unit * 7, unit * 2, unit * 4)
+  return true
+}
+
+/** 摊子的遮阳棚：十条，摊子的颜色和白色相间，下沿一排圆角；画在 (x, y) 起、宽 width、高 height（圆角另外垂下 drop）。 */
+export function drawAwning(context: CanvasRenderingContext2D, color: string, x: number, y: number, width: number, height: number, drop: number) {
+  const stripe = width / 10
+  for (let at = 0; at < 10; at++) {
+    context.fillStyle = at % 2 ? '#f1f4f8' : color
+    context.fillRect(x + at * stripe, y, stripe + 0.5, height)
+    context.beginPath()
+    context.ellipse(x + (at + 0.5) * stripe, y + height, stripe / 2, drop, 0, 0, Math.PI)
+    context.fill()
+  }
+}
 const PLANKS = 'textures/block/oak_planks.png'
 const RAIL = 'textures/block/rail.png'
 const RAIL_CORNER = 'textures/block/rail_corner.png'
@@ -99,7 +128,20 @@ export function cellRect(size: number, index: number, scale = THUMB_PX / INNER_P
 /** 把一张卡的格子画进小画布（单张卡的缩略图）；有贴图还没到时返回 false（等它到了再画）。 */
 export function drawThumb(context: CanvasRenderingContext2D, card: PublicCard) {
   context.clearRect(0, 0, THUMB_PX, THUMB_PX)
+  if (card.shop) return drawStall(context, card.shop, 0, 0, THUMB_PX)
   return drawCells(context, card, 0, 0, THUMB_PX / INNER_PX)
+}
+
+/** 流浪商人的卡在远处：摊子颜色的底、遮阳棚、商人的脸（size 是里面那块的边长）。 */
+function drawStall(context: CanvasRenderingContext2D, shop: NonNullable<PublicCard['shop']>, left: number, top: number, size: number) {
+  const { color, dark } = STALLS[shop.type]
+  context.fillStyle = dark
+  context.fillRect(left, top, size, size)
+  drawAwning(context, color, left, top, size, size * 0.14, size * 0.05)
+  const face = size * 0.5
+  // 太小时只有底色和遮阳棚
+  if (face < 8) return true
+  return drawTrader(context, left + (size - face * 0.8) / 2, top + size * 0.32, face)
 }
 
 /**
@@ -107,7 +149,7 @@ export function drawThumb(context: CanvasRenderingContext2D, card: PublicCard) {
  * 挖完的卡盖一层暗色（DOM 上是灰度加变暗的 filter）。
  */
 export function drawCard(context: CanvasRenderingContext2D, card: PublicCard, left: number, top: number, scale: number) {
-  const [frame, back] = (card.kind && FRAMES[card.kind]) ?? ['#67533e', '#211f20']
+  const [frame, back] = card.shop ? [STALLS[card.shop.type].color, STALLS[card.shop.type].dark] : (card.kind && FRAMES[card.kind]) ?? ['#67533e', '#211f20']
   const size = CARD_PX * scale
   const border = CARD_BORDER * scale
   context.fillStyle = frame
@@ -115,8 +157,9 @@ export function drawCard(context: CanvasRenderingContext2D, card: PublicCard, le
   context.fillStyle = back
   context.fillRect(left + border, top + border, size - border * 2, size - border * 2)
   const inset = (PAD + CARD_BORDER) * scale
-  const complete = drawCells(context, card, left + inset, top + inset, scale)
-  if (card.finished) {
+  const complete = card.shop ? drawStall(context, card.shop, left + border, top + border, size - border * 2) : drawCells(context, card, left + inset, top + inset, scale)
+  // 流浪商人的卡没有格子（一直算挖完的）：收摊了才变暗
+  if (card.shop ? stallLeft(card.shop) === 0 : card.finished) {
     context.fillStyle = '#0a0d10a6'
     roundRect(context, left, top, size, size, 6 * scale)
   }

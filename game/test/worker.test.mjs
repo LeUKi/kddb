@@ -9,7 +9,7 @@ import { LivePushes, PUSH_EVERY_MS } from "../worker/push.mjs";
 import { EMOTE_GAP_MS, FLUSH_MS, FOLLOW_MAX, PresenceRoom, SLOT_PX, STALE_MS, SWEEP_MS, SWEEP_QUIET_MS } from "../worker/presence.mjs";
 import { readFileSync } from "node:fs";
 import { BOT_BASE, botKeyValid } from "../worker/bots.mjs";
-import { newCard } from "../shared/rules.mjs";
+import { newCard, newShopCard } from "../shared/rules.mjs";
 import { amountsOf, bornOf, replayOf } from "../worker/replay.mjs";
 
 const SITE = "http://127.0.0.1:8730";
@@ -467,6 +467,111 @@ describe("道具和区块（docs/V3_ITEMS.md §4）", () => {
     assert.equal(stored.answer.left, game.pool - game.used);
   });
 
+  /** 放进一家这种流浪商人的摊子（别的卡上要有末影珍珠才长得出来）。 */
+  function stall(/** @type {any} */ game, /** @type {string} */ type) {
+    for (let id = 2; ; id++) {
+      if (game.cards[id]) continue;
+      const card = newShopCard(game, id, id, 0);
+      if (card.shop.type !== type) continue;
+      game.cards[id] = card;
+      game.slots[`${id},0`] = id;
+      game.nextCardId = Math.max(game.nextCardId, id + 1);
+      return card;
+    }
+  }
+
+  it("打火石点中 TNT：炸开的每一格推一条，带着第几波；回答带 updates；每一格都记下是打火石炸的", async () => {
+    const { one, storage, me } = await room({ 12: "tnt", 18: "tnt", 0: "pearl" });
+    me.items.flint = 1;
+    const { answer, pushes } = await one.use(info, 10001, "xiaoming", { item: "flint", cardId: 1, index: 12 }, NOW + 2000);
+    assert.equal(answer.ok, true);
+    const updates = /** @type {any[]} */ (answer.updates);
+    assert.deepEqual(updates.map((cell) => [cell.seq, cell.index, cell.wave]), [
+      [1, 12, 1], [2, 6, 1], [3, 7, 1], [4, 8, 1], [5, 11, 1], [6, 13, 1], [7, 16, 1], [8, 17, 1], [9, 18, 1],
+      [10, 14, 2], [11, 19, 2], [12, 22, 2], [13, 23, 2], [14, 24, 2],
+    ]);
+    assert.deepEqual(/** @type {any[]} */ (answer.results).map((result) => result.wave), updates.map((cell) => cell.wave));
+    assert.match(String(answer.text), /连着炸了 2 个 TNT，炸开 14 格/);
+    assert.equal(pushes.length, 14);
+    pushes.forEach(([v1, v2], k) => {
+      assert.equal(v1.seq, updates[k].seq);
+      assert.equal(v2, updates[k]);
+    });
+    assert.equal(/** @type {any} */ (answer.me).items.flint, 0);
+    assert.equal(/** @type {any} */ (answer.me).chances, 3);
+    assert.equal(/** @type {any} */ (answer.me).points, 120);
+    assert.equal(/** @type {any} */ (storage.map.get("log:000000009")).via, "flint");
+    assert.equal(/** @type {any} */ (storage.map.get("game")).seq, 14);
+    assert.equal(/** @type {any} */ (storage.map.get("player:10001")).items.flint, 0);
+    // 导播台：是打火石炸的；结束后炸掉的 TNT 记着没伤到人
+    const replay = JSON.parse(await one.replay(info));
+    assert.deepEqual(replay.digs.map((/** @type {any} */ dig) => dig.v), Array(14).fill("flint"));
+    const ended = JSON.parse(await one.replay({ ...info, status: "ended" }));
+    assert.deepEqual(ended.digs.filter((/** @type {any} */ dig) => dig.f).map((/** @type {any} */ dig) => [dig.i, dig.a]), [[12, 0], [18, 0]]);
+    assert.equal(ended.digs.at(-1).p, 120);
+  });
+
+  it("打火石没点中：用掉，不推送，那一格不挖开；回答说是哪一格", async () => {
+    const { one, storage, game, me } = await room({ 12: "tnt" });
+    me.items.flint = 2;
+    const { answer, pushes } = await one.use(info, 10001, "xiaoming", { item: "flint", cardId: 1, index: 11 }, NOW + 2000);
+    assert.deepEqual([answer.ok, answer.item, answer.miss, answer.cardId, answer.index], [true, "flint", true, 1, 11]);
+    assert.match(String(answer.text), /没点着：这一格不是 TNT/);
+    assert.deepEqual(pushes, []);
+    assert.equal(game.cards[1].opened[11], null);
+    assert.equal(/** @type {any} */ (answer.me).items.flint, 1);
+    assert.equal(/** @type {any} */ (storage.map.get("player:10001")).items.flint, 1);
+    assert.equal(storage.map.get("log:000000001"), undefined);
+  });
+
+  it("流浪商人：一笔买卖改了摊子推一条 card（带预算）；回答带成交了什么；刮刮卡里是什么不出去", async () => {
+    const { one, storage, game, me } = await room({ 0: "pearl" });
+    const shop = stall(game, "buy");
+    const [row] = shop.shop.rows;
+    const left = row.left;
+    const sold = await one.use(info, 10001, "xiaoming", { item: "trade", cardId: shop.id, index: 0 }, NOW + 2000);
+    assert.equal(sold.answer.ok, true);
+    assert.deepEqual(sold.answer.trade, { give: ["dig", 1], get: ["money", row.get[1]], left: left - 1 });
+    assert.equal(/** @type {any} */ (sold.answer.me).chances, 2);
+    assert.equal(/** @type {any} */ (sold.answer.me).points, row.get[1]);
+    assert.equal(sold.answer.left, 10000 - row.get[1]);
+    assert.equal(sold.pushes.length, 1);
+    const [push, v2] = sold.pushes[0];
+    assert.equal(v2, null);
+    assert.deepEqual([push.type, push.left, push.over], ["card", 10000 - row.get[1], false]);
+    assert.equal(/** @type {any} */ (push.card).shop.rows[0].left, left - 1);
+    assert.equal(/** @type {any} */ (storage.map.get(`card:${shop.id}`)).shop.rows[0].left, left - 1);
+    assert.equal(/** @type {any} */ (storage.map.get("game")).used, row.get[1]);
+    assert.equal(/** @type {any} */ (storage.map.get("player:10001")).points, row.get[1]);
+    assert.equal(storage.map.get("log:000000001"), undefined);
+    // 换不成：不改东西，回摊子现在的样子
+    row.left = 0;
+    const gone = await one.use(info, 10001, "xiaoming", { item: "trade", cardId: shop.id, index: 0 }, NOW + 2100);
+    assert.deepEqual([gone.answer.ok, gone.answer.message], [false, "这一样他收够了"]);
+    assert.equal(/** @type {any} */ (gone.answer.card).shop.rows[0].left, 0);
+    assert.deepEqual(gone.pushes, []);
+
+    const tickets = stall(game, "scratch");
+    tickets.shop.tickets[1] = "table";
+    me.points += tickets.shop.price;
+    game.used += tickets.shop.price;
+    const won = await one.use(info, 10001, "xiaoming", { item: "scratch", cardId: tickets.id, index: 1 }, NOW + 2200);
+    assert.equal(won.answer.ok, true);
+    assert.deepEqual(won.answer.prize, { kind: "table", count: 1, good: "table" });
+    assert.equal(/** @type {any} */ (won.answer.me).items.table, 1);
+    const shown = /** @type {any} */ (won.pushes[0][0].card).shop;
+    assert.deepEqual(Object.keys(shown).sort(), ["price", "sold", "type"]);
+    assert.equal(shown.sold[1], 1);
+    const state = await one.state(info, 10002, "xiaohong", NOW + 2300);
+    assert.equal(JSON.stringify(state).includes("tickets"), false);
+    // 导播台：摊子摆的什么；结束后才有刮刮卡里是什么
+    const live = JSON.parse(await one.replay(info));
+    const card = live.cards.find((/** @type {any} */ each) => each.id === tickets.id);
+    assert.deepEqual([card.kind, card.shop.type, card.shop.tickets], ["shop", "scratch", undefined]);
+    const ended = JSON.parse(await one.replay({ ...info, status: "ended" }));
+    assert.deepEqual(ended.cards.find((/** @type {any} */ each) => each.id === tickets.id).shop.tickets, tickets.shop.tickets);
+  });
+
   it("没有这种道具、乱给的形状：不改东西", async () => {
     const { one, storage } = await room();
     const out = await one.use(info, 10001, "xiaoming", { item: "sword" }, NOW);
@@ -648,7 +753,7 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
       const player = /** @type {any} */ (storage.map.get(`player:${uid}`));
       assert.equal(list.at(-1).p, player.points + (player.chest ?? 0));
     }
-    assert.equal(storage.map.get("replay:final:3"), text);
+    assert.equal(storage.map.get("replay:final:4"), text);
     // 存起来以后不再重拼（每挖的记录没了也照样给）
     for (const key of [...storage.map.keys()]) if (key.startsWith("log:")) storage.map.delete(key);
     assert.equal(await new MineRoom(storage, tools).replay(ended), text);

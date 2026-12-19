@@ -17,11 +17,13 @@ import { landMs, PearlFlight } from './PearlFlight'
 import { eyeCardsOf, isSpecial, nearestSpecial } from './eye'
 import { useCooling } from './Hud'
 import {
-  aimAtom, blockedAtom, dig, focusRequestAtom, freshAtom, gameAtom, jpTargetAtom, heldAtom, hongbaoAtom, itemsVersionAtom, meAtom, newCardAtom, peekedAtom, pendingAtom, putDown, settledAtom, store, uidAtom,
+  aimAtom, blockedAtom, dig, fizzleAtom, focusRequestAtom, freshAtom, gameAtom, jpTargetAtom, heldAtom, hongbaoAtom, itemsVersionAtom, meAtom, newCardAtom, peekedAtom, pendingAtom, putDown, settledAtom, store, uidAtom,
 } from './state'
 import { Toolbar } from './Toolbar'
 import { aimInfo, anchorFor, torchHoverAtom, applyAt } from './aim'
 import { shapeOf, vaultsLeft } from './items'
+import { isStall } from './shop'
+import { Stall, StallBar } from './Stall'
 import { FollowTip, StepBar } from './Tips'
 import { Creeper } from './Creeper'
 import { Effects } from './Effects'
@@ -71,6 +73,7 @@ export function MapView() {
   const held = useAtomValue(heldAtom)
   const version = useAtomValue(itemsVersionAtom)
   const peeked = useAtomValue(peekedAtom)
+  const fizzle = useAtomValue(fizzleAtom)
   const aim = useAtomValue(aimAtom)
   const setAim = useSetAtom(aimAtom)
   const setTorchHover = useSetAtom(torchHoverAtom)
@@ -496,7 +499,8 @@ export function MapView() {
   const [hoverCell, setHoverCell] = useState<number | null>(null)
   const [pressedCell, setPressedCell] = useState<number | null>(null)
   const cellAtPointer = (clientX: number, clientY: number) => {
-    if (level !== 2 || !focused) return null
+    // 流浪商人的卡没有格子
+    if (level !== 2 || !focused || focused.shop) return null
     const world = worldAt(clientX, clientY)
     return cellUnder(focused, world.x - (focused.x * SLOT_PX - CARD_PX / 2), world.y - (focused.y * SLOT_PX - CARD_PX / 2))
   }
@@ -535,6 +539,12 @@ export function MapView() {
     const [cardId, index] = peeked.cell.split(':').map(Number)
     return { cardId, index, at: peeked.at }
   }, [peeked])
+  // 打火石没点着的那一格：飘一句“没点着”
+  const fizzleShown = useMemo(() => {
+    if (!fizzle) return null
+    const [cardId, index] = fizzle.cell.split(':').map(Number)
+    return { cardId, index, at: fizzle.at }
+  }, [fizzle])
   const markerCard = marker === null ? null : cards.find(card => card.id === marker) ?? null
   const pointer = markerCard && !fullyOnScreen(markerCard, settled, view) ? edgePointer(markerCard, settled, view) : null
   // JP：还开着的特殊区块（末影之眼开的）没有整张在画面里时，画面边上一直亮着金色的 JP 指着离你最近的那个，
@@ -651,6 +661,7 @@ export function MapView() {
     peeks: peeksOf, opened: openedOf, pending, fresh,
     diggable, cooling: !!cooling.seconds, held: level === 2 ? held : null, preview: level === 2 && focused ? previewOf(focused) : null,
     peeked: peekShown,
+    fizzle: fizzleShown,
     entrance: entrance && newCard ? { cardId: entrance.cardId, edge: entrance.edge, land: entrance.land, start: newCard.at } : null,
     hoverCard: hover, hoverCell, pressedCell,
     hbNow: () => hb.now(),
@@ -673,8 +684,10 @@ export function MapView() {
     <MapPaint input={paintInput} x={x} y={y} scale={scale} onClick={pickOnCanvas} onPointerMove={hoverOnCanvas} onPointerLeave={() => hoverOnCanvas(null)} />
     <motion.div className="map-world" style={{ x, y, scale, transformOrigin: '0 0', '--px': 1 / settled.scale } as MotionStyle}>
       {/* 当前卡上看不见的格子：点、拿着道具指、键盘和读屏（卡画在画布上） */}
-      {level === 2 && focused ? <HitGrid card={focused} diggable={diggable} held={held} pending={pending}
-        peeks={peeksOf.get(focused.id) ?? NO_KINDS} opened={openedOf.get(focused.id) ?? NO_SET} onDig={dig} onAim={onAim} /> : null}
+      {/* 流浪商人的卡没有格子：盖上摊子的几行（docs/V3_ITEMS.md §28） */}
+      {level === 2 && focused && isStall(focused) ? (warm === null ? <Stall key={focused.id} card={focused} /> : null)
+        : level === 2 && focused ? <HitGrid card={focused} diggable={diggable} held={held} pending={pending}
+          peeks={peeksOf.get(focused.id) ?? NO_KINDS} opened={openedOf.get(focused.id) ?? NO_SET} onDig={dig} onAim={onAim} /> : null}
       {nearCards.filter(card => card.kind === 'deep' && !(level === 2 && card.id === focused?.id)).map(card => <NoiseBadge key={card.id} card={card} />)}
       {/* 卡周围的说明：挖卡这一级、落定了才出来，换卡时淡出淡入 */}
       <AnimatePresence>{level === 2 && focused && warm === null ? <CardLabels key={focused.id} card={focused} /> : null}</AnimatePresence>
@@ -707,6 +720,7 @@ export function MapView() {
       : level !== 2 ? <p className="map-hint">点一张卡放大过去，放大以后才能挖</p> : null}
     <FollowTip box={box} />
     <StepBar />
+    <StallBar />
     <ChestNote />
     <Creeper />
     <Effects />

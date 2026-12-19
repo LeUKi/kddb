@@ -39,7 +39,7 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
  * 一条两百字节左右；第 1 版每条带整张卡（谁挖的名字每格一份），挖满的 7×7 卡一条一千五。
  * 新局另有（docs/V3_ITEMS.md §4）：torches（这张卡插过火把时，亮着的那些，颜色按现在算）、
  * burned（这一挖让岩浆吞掉的格子）、noise / noiseAt / closed / wokeBy（深暗之域的卡，publicNoise）、
- * vaults（试炼密室的宝库还能开几次）。
+ * vaults（试炼密室的宝库还能开几次）、wave（打火石炸开的：第几个 TNT 炸的，网页一波一波放，§28）。
  * @typedef {{
  *   type: "cell", seq: number, cardId: number, index: number,
  *   cell: { kind: string, uid: number, name: string, at: number },
@@ -47,7 +47,7 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
  *   left: number, over: boolean, stats: Game["stats"],
  *   torches?: ReturnType<typeof publicTorches>, burned?: CellOut["burned"],
  *   noise?: number, noiseAt?: number, closed?: boolean, wokeBy?: { uid: number, name: string, amount: number, at: number },
- *   vaults?: Record<string, number>,
+ *   vaults?: Record<string, number>, wave?: number,
  * }} CellMessage
  */
 /** 内存里留最近这么多条第 2 版推送，网页漏了几条时按序号补（GET /since），不用重读整局。 */
@@ -448,16 +448,18 @@ export class MineRoom {
       ...publicNoise(card),
       // 宝库还能开几次：card 推送没有序号，漏了补不回来；这张卡上再挖一格就跟着改过来
       ...(card.vaults ? { vaults: { ...card.vaults } } : {}),
+      ...(result.wave ? { wave: result.wave } : {}),
     };
     this.remember(cell);
     return { broadcast, cell };
   }
 
   /**
-   * 用道具（新局的道具栏，docs/V3_ITEMS.md §3、§4）。附魔镐每挖一格推一条（第 1 版、第 2 版，
-   * 序号连着），回答里的 updates 是这几条第 2 版；火把、宝库改了卡推一条 { type: "card", card }
-   * （没有序号，网页直接换掉那张卡）；别的只改自己的，不推送。没用成时带上那张卡现在的样子
-   * （格子刚被别人挖开），和现在为什么不能挖。
+   * 用道具（新局的道具栏，docs/V3_ITEMS.md §3、§4）。附魔镐、打火石炸开的每一格推一条（第 1 版、第 2 版，
+   * 序号连着），回答里的 updates 是这几条第 2 版；火把、宝库、和流浪商人的一笔买卖（item 是 trade、scratch，
+   * §28）改了卡推一条 { type: "card", card }（没有序号，网页直接换掉那张卡）；别的只改自己的，不推送
+   * （打火石没点中也是）。没用成时带上那张卡现在的样子（格子刚被别人挖开、那一份刚被别人买走），
+   * 和现在为什么不能挖。
    * @returns {Promise<{ answer: Record<string, unknown>, pushes: [Record<string, unknown>, Record<string, unknown>|null][] }>}
    */
   async use(

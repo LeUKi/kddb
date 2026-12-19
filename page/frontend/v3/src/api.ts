@@ -1,5 +1,5 @@
 import { liveMessages } from './live'
-import type { DigResult, Live, LiveStep, Me, Peek, PublicCard, Shape, State, Summary } from './types'
+import type { DigResult, Good, Live, LiveStep, Me, Peek, Prize, PublicCard, Shape, State, Summary } from './types'
 
 declare const __API_BASE__: string
 
@@ -118,6 +118,12 @@ export class GameApi {
         ok: true; me: Me; blocked?: string | null; text?: string; claimNow?: boolean; left?: number
         updates?: LiveStep[]; results?: DigResult[]; peek?: Peek; card?: PublicCard
         reward?: { kind: 'small' | 'diamond' | 'table' | 'shield'; amount: number }
+        /** 打火石没点着（那一格不是 TNT，docs/V3_ITEMS.md §28）：哪一格 */
+        miss?: true; cardId?: number; index?: number
+        /** 和流浪商人成交的一笔（made：煤炭和木棍做成了几个火把） */
+        trade?: { give: [Good, number]; get: [Good, number]; left: number; made?: number }
+        /** 买下的刮刮卡里是什么（amount：5 份小奖是多少钱；full：盾牌带满了，转成了一份小奖） */
+        prize?: { kind: Prize; count: number; good?: Good; amount?: number; made?: number; full?: true }
       }
       | { ok: false; message: string; me: Me; card?: PublicCard; blocked?: string | null }
     >('POST', 'use', body)

@@ -3,22 +3,25 @@ import { describe, it } from "node:test";
 import { RAIL_OPTIONS, railsOf } from "../shared/layouts.mjs";
 import {
   amountOf, budgetLeft, claim, createGame, creeperBlast, crystalPercent, dig, digBlocked, formatPoints,
-  averageUnits, coolingOf, MIN_INTERVAL_MS, newCard, newEndCard, newPlayer, placeFor, POOL_TARGET, privatePlayer, publicCard, publicGame,
+  averageUnits, coolingOf, MIN_INTERVAL_MS, newCard, newEndCard, newPlayer, newShopCard, placeFor, POOL_TARGET, privatePlayer, publicCard, publicGame,
   publicTorches, randomOf, rewardFor, rulesOf, SHIELD_CAP, shieldsOf, summaryOf, tableChoicesOf, topWith, useItem, usePick, WRAP_UP_MS,
   drainIdle, idleNextAt, IDLE_MS, IDLE_EVERY_MS, noiseNow, wardenChance, NOISE_DECAY_MS, LOOT_WORDS,
+  canDig, FAIR, publicShop, SCRATCH_CASH, SCRATCH_ODDS, SHOP_MIN_REWARD, shopsOn, tradeBlocked, useFlint,
 } from "../shared/rules.mjs";
 
 const T0 = Date.parse("2026-11-06T12:00:00+08:00");
 const DAY = 24 * 3600 * 1000;
 
-/** @param {Partial<{ pool: number, params: Record<string, unknown>, seed: string, layout: boolean, special: boolean }>} [options] */
-function game({ pool = 10000, params = {}, seed = "seed-a", layout = false, special = false } = {}) {
+/** @param {Partial<{ pool: number, params: Record<string, unknown>, seed: string, layout: boolean, special: boolean, merchant: boolean }>} [options] */
+function game({ pool = 10000, params = {}, seed = "seed-a", layout = false, special = false, merchant = false } = {}) {
   // 绿宝石按 10 分写死（新判定器是按奖池和人数算的，见“参数”那一组）
   const rules = rulesOf({ boardSpec: "5", smallReward: 10, ...params });
   // 区块的新摆法（rules.layout: 2）单独测（“区块的新摆法”那一组）；别的测试按以前的摆法写的固定格子位置
   if (!layout) delete rules.layout;
   // 末影之眼开特殊区块、深暗之域噪音会退（rules.special: 2）单独测（“特殊区块和监守者”那一组）
   if (!special) delete rules.special;
+  // 流浪商人和打火石（rules.merchant）单独测（“流浪商人”“打火石”那两组）；别的测试按以前的掉落表写的
+  if (!merchant) delete rules.merchant;
   return createGame({ seed, rules, pool, openedAt: T0, deadlineAt: T0 + DAY });
 }
 
@@ -1350,7 +1353,7 @@ describe("新局的道具（docs/V3_ITEMS.md §3）", () => {
       "chances", "chest", "coal", "coolingMs", "creeperMs", "digs", "hasteMs", "items", "lastResult", "peeks", "points",
       "poison", "shield", "shields", "slowMs", "spyglasses", "status", "stick", "tableChoices", "vaultsOpened",
     ]);
-    assert.deepEqual(me.items, { torch: 0, map: 0, potion: 0, ender: 0, table: 0, key: 0, pick: { h: 0, v: 0, x: 0 } });
+    assert.deepEqual(me.items, { torch: 0, map: 0, potion: 0, ender: 0, table: 0, key: 0, flint: 0, pick: { h: 0, v: 0, x: 0 } });
     assert.deepEqual([me.hasteMs, me.slowMs, me.tableChoices, me.creeperMs, me.vaultsOpened], [0, 0, null, null, []]);
   });
 });
@@ -1753,3 +1756,512 @@ describe("开图有奖、附魔台多几个地方（rules.loot，docs/V3_ITEMS.m
   });
 });
 
+
+/** 有流浪商人的局里放进一家这种摊子（按卡号一张张生成，直到抽到这种）。 */
+function shopCard(g, type) {
+  for (let id = 2; id < 4000; id++) {
+    if (g.cards[id]) continue;
+    const card = newShopCard(g, id, id, 0);
+    if (card.shop.type !== type) continue;
+    g.cards[id] = card;
+    g.slots[`${id},0`] = id;
+    g.nextCardId = Math.max(g.nextCardId, id + 1);
+    return card;
+  }
+  throw new Error(`抽不到 ${type}`);
+}
+
+/** 有流浪商人的局：绿宝石 10，特殊区块按新的抽。 */
+const shopGame = (options = {}) => game({ special: true, merchant: true, ...options });
+/** 手上有这么多待领取的（奖池里记上）。 */
+function rich(g, p, points) {
+  p.points += points;
+  g.used += points;
+}
+const trade = (g, p, card, index, now = later()) => useItem(g, p, { item: "trade", cardId: card.id, index, now });
+const scratch = (g, p, card, index, now = later()) => useItem(g, p, { item: "scratch", cardId: card.id, index, now });
+
+describe("流浪商人（rules.merchant，docs/V3_ITEMS.md §28）", () => {
+  it("新开的局才有；末影珍珠长卡时大约 8% 抽中流浪商人（从普通卡里分），这张照旧长普通卡，摊子记一笔；四种差不多一样多", () => {
+    assert.equal(rulesOf({}, 10000).merchant, 1);
+    const g = shopGame();
+    const seen = { normal: 0, mine: 0, trial: 0 };
+    for (let id = 2; id < 4002; id++) seen[newCard(g, id, id, 0).kind ?? "normal"] += 1;
+    // 抽中的那 8% 长的是普通卡（42 + 8），别的区块的比例不变
+    assert.ok(Math.abs(g.shopsDue - 320) < 70 && Math.abs(seen.normal - 2000) < 160, JSON.stringify([g.shopsDue, seen]));
+    assert.ok(Math.abs(seen.mine - 1600) < 160 && Math.abs(seen.trial - 400) < 90, JSON.stringify(seen));
+    const types = { sell: 0, buy: 0, swap: 0, scratch: 0 };
+    for (let id = 2; id < 402; id++) types[newShopCard(g, id, id, 0).shop.type] += 1;
+    for (const count of Object.values(types)) assert.ok(Math.abs(count - 100) < 40, JSON.stringify(types));
+  });
+
+  it("绿宝石不到 5 的局、以前开的局不出", () => {
+    const cheap = shopGame({ params: { smallReward: SHOP_MIN_REWARD - 1 } });
+    assert.equal(shopsOn(cheap.rules), false);
+    const old = game({ special: true });
+    for (let id = 2; id < 600; id++) {
+      newCard(cheap, id, id, 0);
+      newCard(old, id, id, 0);
+    }
+    assert.deepEqual([cheap.shopsDue ?? 0, old.shopsDue ?? 0], [0, 0]);
+  });
+
+  it("抽中的摊子在下一次没长新卡的挖掘时摆在那张卡旁边：长了新卡的那一下不摆，奖池分完了不摆", () => {
+    const g = shopGame();
+    stack(g, 1, { 3: "pearl" });
+    const p = newPlayer(g, 10001, "小明");
+    p.chances = 99;
+    g.shopsDue = 2;
+    // 挖到末影珍珠：这一下长的是它的新卡，摊子等下一次
+    const pearl = dig(g, p, { cardId: 1, index: 3, now: later() });
+    assert.ok(pearl.newCard && !pearl.newCard.shop);
+    // （这张新卡自己也可能又抽中一个，所以只看没少）
+    const due = g.shopsDue;
+    assert.ok(due >= 2);
+    const before = Object.keys(g.cards).length;
+    const first = dig(g, p, { cardId: 1, index: 0, now: later() });
+    assert.equal(first.newCard.kind, "shop");
+    assert.equal(first.result.newCardId, first.newCard.id);
+    assert.equal(g.slots[`${first.newCard.x},${first.newCard.y}`], first.newCard.id);
+    assert.equal(Math.abs(first.newCard.x - g.cards[1].x) + Math.abs(first.newCard.y - g.cards[1].y), 1);
+    assert.match(first.result.text, /流浪商人来了，在旁边摆了个摊子/);
+    assert.match(first.feed.text, /流浪商人来了，在旁边摆了个摊子/);
+    assert.deepEqual([g.shopsDue, Object.keys(g.cards).length], [due - 1, before + 1]);
+    // 摊子不占“第几张卡”：末影之眼照旧只数珍珠长的卡
+    assert.equal(publicCard(first.newCard, g.rules).shop.type, first.newCard.shop.type);
+    // 奖池分完了：剩下的那个摊子不摆了
+    g.used = g.pool - g.rules.smallReward;
+    const last = dig(g, p, { cardId: 1, index: 1, now: later() });
+    assert.ok(g.over);
+    assert.equal(last.newCard, null);
+    assert.equal(g.shopsDue, due - 1);
+  });
+
+  it("商人的卡：5×5，没有能挖的格子，一长出来就算挖完，挖不了、道具也用不上；同一个种子长出来的摊子一样", () => {
+    const g = shopGame();
+    const card = shopCard(g, "sell");
+    assert.deepEqual([card.size, card.kind, card.finished, card.deck.length], [5, "shop", true, 25]);
+    assert.ok(card.deck.every((kind, at) => kind === "deco" && card.fixed[at] === "deco" && card.opened[at] === null));
+    const p = newPlayer(g, 10001, "小明");
+    assert.equal(dig(g, p, { cardId: card.id, index: 3, now: later() }).message, "这是流浪商人的摊子，没有能挖的格子");
+    p.items.torch = 1;
+    assert.equal(useItem(g, p, { item: "torch", cardId: card.id, index: 7, now: later() }).ok, false);
+    assert.deepEqual(newShopCard(shopGame(), card.id, 0, 0).shop, card.shop);
+    const shown = publicCard(card, g.rules);
+    assert.deepEqual(shown.shop, publicShop(card.shop));
+    assert.equal(shown.finished, true);
+  });
+
+  it("杂货商：四行，第一行是镐子，价钱是值多少的 1.2～4 倍、至少 2；买一份，钱回奖池，这一行少一份", () => {
+    const g = shopGame();
+    for (let n = 0; n < 40; n++) {
+      const { shop } = shopCard(g, "sell");
+      assert.equal(shop.rows.length, 4);
+      assert.deepEqual(shop.rows[0].get, ["dig", 1]);
+      assert.equal(new Set(shop.rows.map((row) => row.get[0])).size, 4);
+      for (const row of shop.rows) {
+        const [good, count] = row.get;
+        const fair = FAIR[good] * count * g.rules.smallReward;
+        assert.equal(row.give[0], "money");
+        assert.ok(row.give[1] >= Math.max(2, Math.round(fair * 1.2)) && row.give[1] <= Math.round(fair * 4), JSON.stringify(row));
+        assert.ok(row.left >= 1 && row.left <= 6, JSON.stringify(row));
+        // 末影箱不卖；急迫药水只在挖掘间隔 3 秒以上的局；地图上没有宝库时不卖试炼钥匙
+        assert.ok(!["ender", "potion", "key"].includes(good), good);
+      }
+    }
+    const card = shopCard(g, "sell");
+    const [row] = card.shop.rows;
+    const price = row.give[1];
+    const p = newPlayer(g, 10001, "小明");
+    assert.equal(trade(g, p, card, 0).message, `待领取的不够，还差 ${formatPoints(price)}`);
+    rich(g, p, price + 3);
+    const [chances, left, used] = [p.chances, row.left, g.used];
+    const out = trade(g, p, card, 0);
+    assert.ok(out.ok, out.message);
+    assert.deepEqual([p.points, p.chances, row.left, g.used], [3, chances + 1, left - 1, used - price]);
+    assert.equal(out.text, `买到镐子 1 次，花了 ${formatPoints(price)}`);
+    assert.deepEqual(out.trade, { give: ["money", price], get: ["dig", 1], left: left - 1 });
+    assert.equal(out.card, card);
+    assert.equal(out.budget, true);
+    assert.deepEqual(p.trail.at(-1), { k: "trade", a: -price, p: 3 });
+    // 卖完了
+    row.left = 0;
+    rich(g, p, price);
+    assert.equal(trade(g, p, card, 0).message, "这一样卖完了");
+    assert.equal(trade(g, p, card, 9).message, "摊子上没有这一行");
+    assert.equal(trade(g, p, g.cards[1], 0).message, "这里没有流浪商人");
+  });
+
+  it("杂货商：火把一份 2 个；盾牌带满了买不了；有宝库能开时才卖试炼钥匙，挖掘间隔 3 秒以上的局才卖急迫药水", () => {
+    const g = shopGame();
+    const card = shopCard(g, "sell");
+    const p = newPlayer(g, 10001, "小明");
+    rich(g, p, 500);
+    card.shop.rows = [
+      { give: ["money", 12], get: ["torch", 2], left: 2 },
+      { give: ["money", 30], get: ["shield", 1], left: 5 },
+      { give: ["money", 20], get: ["spyglass", 1], left: 1 },
+      { give: ["money", 9], get: ["coal", 1], left: 3 },
+    ];
+    assert.ok(trade(g, p, card, 0).ok);
+    assert.equal(p.items.torch, 2);
+    for (let n = 0; n < SHIELD_CAP; n++) assert.ok(trade(g, p, card, 1).ok);
+    assert.equal(shieldsOf(p), SHIELD_CAP);
+    assert.equal(trade(g, p, card, 1).message, "盾牌带满了，买不了");
+    assert.ok(trade(g, p, card, 2).ok);
+    assert.equal(p.spyglasses, 1);
+    // 手里有一根木棍：买到煤炭就做成火把
+    p.stick = 1;
+    const made = trade(g, p, card, 3);
+    assert.equal(made.text, "买到煤炭 1 块，花了 0.09，煤炭和木棍做成了 4 个火把");
+    assert.deepEqual([p.coal, p.stick, p.items.torch, made.trade.made], [0, 0, 6, 4]);
+
+    const goods = (game_) => {
+      const seen = new Set();
+      for (let n = 0; n < 60; n++) for (const row of shopCard(game_, "sell").shop.rows) seen.add(row.get[0]);
+      return seen;
+    };
+    const withVault = shopGame({ seed: "vault" });
+    biomeCard(withVault, "trial");
+    assert.ok(goods(withVault).has("key"));
+    assert.ok(!goods(shopGame({ seed: "no-vault" })).has("key"));
+    assert.ok(goods(shopGame({ params: { interval: "10" } })).has("potion"));
+    assert.ok(!goods(shopGame({ seed: "fast" })).has("potion"));
+  });
+
+  it("回收商：四行，第一行收镐子，给的不到值多少的一半、至少 1；卖一份，钱从奖池出，他少收一份", () => {
+    const g = shopGame();
+    const kinds = new Set();
+    for (let n = 0; n < 40; n++) {
+      const { shop } = shopCard(g, "buy");
+      assert.equal(shop.rows.length, 4);
+      assert.deepEqual(shop.rows[0].give, ["dig", 1]);
+      for (const row of shop.rows) {
+        const [good, count] = row.give;
+        kinds.add(good);
+        const fair = FAIR[good] * count * g.rules.smallReward;
+        assert.equal(row.get[0], "money");
+        assert.ok(row.get[1] >= 1 && row.get[1] <= Math.max(1, Math.floor(fair * 0.5)), JSON.stringify(row));
+        assert.ok(row.left >= 1 && row.left <= 8, JSON.stringify(row));
+      }
+    }
+    assert.ok(kinds.has("ender"), [...kinds].join());
+    const card = shopCard(g, "buy");
+    const [row] = card.shop.rows;
+    const pay = row.get[1];
+    const p = newPlayer(g, 10001, "小明");
+    const [chances, left, used] = [p.chances, row.left, g.used];
+    const out = trade(g, p, card, 0);
+    assert.ok(out.ok, out.message);
+    assert.deepEqual([p.points, p.chances, row.left, g.used], [pay, chances - 1, left - 1, used + pay]);
+    assert.equal(out.text, `卖掉镐子 1 次，得到 ${formatPoints(pay)}`);
+    assert.deepEqual(p.trail.at(-1), { k: "trade", a: pay, p: pay });
+    // 手里没有的卖不了；他收够了也卖不了
+    card.shop.rows[1] = { give: ["table", 1], get: ["money", 9], left: 1 };
+    assert.equal(trade(g, p, card, 1).message, "你的附魔台不够，要 1 个");
+    p.items.table = 2;
+    assert.ok(trade(g, p, card, 1).ok);
+    assert.equal(trade(g, p, card, 1).message, "这一样他收够了");
+    assert.equal(p.items.table, 1);
+    // 奖池剩下的不够付：不成交
+    card.shop.rows[2] = { give: ["torch", 2], get: ["money", 7], left: 3 };
+    p.items.torch = 2;
+    g.used = g.pool - 6;
+    assert.equal(trade(g, p, card, 2).message, "奖池剩下的不够付这一笔了");
+    assert.equal(p.items.torch, 2);
+    // 刚好付完：奖池分完，游戏结束
+    g.used = g.pool - 7;
+    assert.ok(trade(g, p, card, 2).ok);
+    assert.equal(g.over, true);
+    assert.equal(trade(g, p, card, 0).message, "奖池已经分完，游戏结束了");
+  });
+
+  it("换货商：三种换法，第一种是煤炭和木棍互换；东西换东西，不动奖池；换到的煤炭和木棍照常做成火把", () => {
+    const g = shopGame();
+    for (let n = 0; n < 40; n++) {
+      const { shop } = shopCard(g, "swap");
+      assert.equal(shop.rows.length, 3);
+      const [first] = shop.rows;
+      assert.ok(
+        (first.give[0] === "stick" && first.give[1] === 2 && first.get[0] === "coal" && first.get[1] === 1)
+        || (first.give[0] === "coal" && first.give[1] === 2 && first.get[0] === "stick" && first.get[1] === 1), JSON.stringify(first));
+      for (const row of shop.rows) {
+        assert.ok(row.left >= 2 && row.left <= 4, JSON.stringify(row));
+        assert.ok(row.give[0] !== "money" && row.get[0] !== "money" && row.give[0] !== row.get[0]);
+      }
+      assert.notDeepEqual(shop.rows[1], shop.rows[2]);
+    }
+    const card = shopCard(g, "swap");
+    card.shop.rows = [
+      { give: ["stick", 2], get: ["coal", 1], left: 2 },
+      { give: ["torch", 6], get: ["dig", 1], left: 3 },
+      { give: ["dig", 7], get: ["flint", 1], left: 2 },
+    ];
+    const p = newPlayer(g, 10001, "小明");
+    const used = g.used;
+    assert.equal(trade(g, p, card, 0).message, "你的木棍不够，要 2 根");
+    // 木棍只能攒在没有煤炭的时候：3 根换出 2 根，剩 1 根遇上换来的煤炭，做成火把
+    p.stick = 3;
+    const out = trade(g, p, card, 0);
+    assert.equal(out.text, "用木棍 2 根换到煤炭 1 块，煤炭和木棍做成了 4 个火把");
+    assert.deepEqual([p.stick, p.coal, p.items.torch, card.shop.rows[0].left], [0, 0, 4, 1]);
+    p.items.torch = 7;
+    assert.ok(trade(g, p, card, 1).ok);
+    assert.deepEqual([p.items.torch, p.chances], [1, g.rules.initialChances + 1]);
+    assert.ok(trade(g, p, card, 2).ok);
+    assert.deepEqual([p.chances, p.items.flint], [g.rules.initialChances - 6, 1]);
+    assert.equal(g.used, used);
+    // 没动钱的买卖不进收益记录
+    assert.equal(p.trail.length, 0);
+  });
+
+  it("刮刮乐：5～8 张，一个价（1.2～2 份小奖），每张里是什么长出来时就定了、不公开；买下就到手，卖出的不能再买", () => {
+    const g = shopGame();
+    const seen = new Set();
+    for (let n = 0; n < 60; n++) {
+      const { shop } = shopCard(g, "scratch");
+      assert.ok(shop.tickets.length >= 5 && shop.tickets.length <= 8);
+      assert.ok(shop.price >= 12 && shop.price <= 20, String(shop.price));
+      assert.deepEqual(shop.sold, shop.tickets.map(() => 0));
+      for (const prize of shop.tickets) seen.add(prize);
+      assert.deepEqual(Object.keys(publicShop(shop)).sort(), ["price", "sold", "type"]);
+    }
+    assert.deepEqual([...seen].sort(), SCRATCH_ODDS.map(([prize]) => prize).sort());
+    const card = shopCard(g, "scratch");
+    const { shop } = card;
+    shop.tickets = ["coal", "torch", "spyglass", "map", "dig", "shield", "table", "flint", "cash"];
+    shop.sold = shop.tickets.map(() => 0);
+    const p = newPlayer(g, 10001, "小明");
+    assert.equal(scratch(g, p, card, 0).message, `待领取的不够，还差 ${formatPoints(shop.price)}`);
+    rich(g, p, shop.price * 9);
+    const before = { used: g.used, chances: p.chances };
+    const texts = shop.tickets.map((_, index) => {
+      const out = scratch(g, p, card, index);
+      assert.ok(out.ok, out.message);
+      assert.equal(out.card, card);
+      return [out.text, out.prize];
+    });
+    assert.deepEqual(texts.map(([text]) => text), [
+      "刮出了煤炭 1 块", "刮出了火把 2 个", "刮出了望远镜 1 个", "刮出了藏宝图 1 张", "刮出了镐子 2 次", "刮出了盾牌 1 面",
+      "刮出了附魔台 1 个", "刮出了打火石 1 个", "刮出了 5 份小奖，奖励 +0.50",
+    ]);
+    assert.deepEqual(texts[8][1], { kind: "cash", count: SCRATCH_CASH, amount: 50 });
+    assert.deepEqual(texts[4][1], { kind: "dig", count: 2, good: "dig" });
+    assert.deepEqual(
+      [p.coal, p.items.torch, p.spyglasses, p.items.map, p.chances, shieldsOf(p), p.items.table, p.items.flint, p.points],
+      [1, 2, 1, 1, before.chances + 2, 1, 1, 1, 50],
+    );
+    assert.equal(g.used, before.used - shop.price * 9 + 50);
+    assert.deepEqual(shop.sold, shop.tickets.map(() => 1));
+    assert.deepEqual(p.trail.at(-1), { k: "trade", a: 50 - shop.price, p: 50 });
+    rich(g, p, shop.price);
+    assert.equal(scratch(g, p, card, 3).message, "这张已经卖出了，换一张");
+    assert.equal(scratch(g, p, card, 12).message, "没有这张刮刮卡");
+    assert.equal(trade(g, p, card, 0).message, "刮刮乐只卖刮刮卡");
+    assert.equal(scratch(g, p, shopCard(g, "sell"), 0).message, "这里没有刮刮卡");
+  });
+
+  it("刮刮乐：盾牌带满了刮到盾牌，转成一份小奖", () => {
+    const g = shopGame();
+    const card = shopCard(g, "scratch");
+    card.shop.tickets[0] = "shield";
+    const p = newPlayer(g, 10001, "小明");
+    p.shields = SHIELD_CAP;
+    p.shield = true;
+    rich(g, p, card.shop.price);
+    const out = scratch(g, p, card, 0);
+    assert.equal(out.text, "刮出了盾牌，盾牌带满了，转成一份小奖，奖励 +0.10");
+    assert.deepEqual(out.prize, { kind: "shield", count: 1, amount: 10, full: true });
+    assert.deepEqual([shieldsOf(p), p.points], [SHIELD_CAP, 10]);
+  });
+
+  it("交易不用等挖掘间隔、不花镐子的机会，算有动作（苦力怕重新等）；领取了、快截止了不能交易", () => {
+    const g = shopGame();
+    const card = shopCard(g, "buy");
+    card.shop.rows[0].left = 5;
+    const p = newPlayer(g, 10001, "小明");
+    const t = later();
+    assert.ok(trade(g, p, card, 0, t).ok);
+    assert.ok(trade(g, p, card, 0, t).ok);
+    assert.deepEqual([p.activeAt, p.lastDigAt], [t, 0]);
+    assert.equal(tradeBlocked(g, p, t), null);
+    assert.equal(trade(g, p, card, 0, T0 + DAY - WRAP_UP_MS).message, "快截止了，已经停止交易");
+    // 镐子卖光了也还能卖别的
+    p.chances = 0;
+    assert.equal(canDig(p), false);
+    card.shop.rows[1] = { give: ["torch", 2], get: ["money", 3], left: 1 };
+    p.items.torch = 2;
+    assert.ok(trade(g, p, card, 1, t).ok);
+    p.status = "claimed";
+    assert.equal(trade(g, p, card, 0, t).message, "你已经领取了，不能再交易");
+    const old = game({ special: true });
+    assert.equal(useItem(old, newPlayer(old, 10001, "小明"), { item: "trade", cardId: 1, index: 0, now: later() }).message, "这一局没有流浪商人");
+  });
+});
+
+describe("打火石（rules.merchant，docs/V3_ITEMS.md §28）", () => {
+  /** 一张 5×5 的普通卡，牌照给的摆（没写的是绿宝石），手里有 count 个打火石。 */
+  function setup(cells, count = 1) {
+    const g = shopGame();
+    stack(g, 1, cells);
+    const p = newPlayer(g, 10001, "小明");
+    p.items.flint = count;
+    return { g, p };
+  }
+  const flint = (g, p, index, now = later(), cardId = 1) => useItem(g, p, { item: "flint", cardId, index, now });
+
+  it("点中 TNT：炸开它周围的 3×3，每格照常算、都归他，TNT 不扣；不花镐子的机会，要等挖掘间隔", () => {
+    const { g, p } = setup({ 12: "tnt", 6: "diamond", 7: "apple", 13: "spyglass" });
+    rich(g, p, 40);
+    const chances = p.chances;
+    const t = later();
+    const out = flint(g, p, 12, t);
+    assert.ok(out.ok, out.message);
+    assert.deepEqual(out.cells.map((cell) => cell.result.index), [12, 6, 7, 8, 11, 13, 16, 17, 18]);
+    assert.ok(out.cells.every((cell) => cell.result.wave === 1));
+    assert.deepEqual(out.cells.map((cell) => cell.result.kind), ["tnt", "diamond", "apple", "emerald", "emerald", "spyglass", "emerald", "emerald", "emerald"]);
+    assert.deepEqual([out.cells[0].result.amount, out.cells[0].result.blocked, out.cells[0].result.text], [0, false, "打火石点着了 TNT"]);
+    assert.equal(out.cells[0].feed.text, "用打火石点着了 TNT");
+    // 40 + 钻石 50，附魔金苹果翻倍到 180，再五颗绿宝石
+    assert.deepEqual([p.points, p.chances, p.items.flint, p.spyglasses, p.digs], [230, chances, 0, 1, 9]);
+    assert.equal(out.blasts, 1);
+    assert.equal(out.text, "打火石点着了 TNT：炸开 9 格，奖励一共 +1.90；还有 0 个");
+    assert.deepEqual(p.trail[0], { k: "tnt", a: 0, p: 40, f: 1 });
+    assert.equal(summaryOf(g, p).me.tnt, 0);
+    assert.equal(g.seq, 9);
+    assert.equal(g.cards[1].opened.filter(Boolean).length, 9);
+    // 和挖一格一样要等间隔
+    p.items.flint = 1;
+    assert.equal(flint(g, p, 0, t).message, "挖得太快了，稍等一下");
+    assert.equal(p.items.flint, 1);
+  });
+
+  it("炸到的 TNT 接着炸自己的 3×3，一波一波接下去，只在这一张卡里；挖开过的、角上出界的不算", () => {
+    // 12 炸到 18，18 炸到 24；0 那颗离得远，炸不到
+    const { g, p } = setup({ 12: "tnt", 18: "tnt", 24: "tnt", 0: "tnt" });
+    const other = newPlayer(g, 10002, "小红");
+    assert.ok(dig(g, other, { cardId: 1, index: 13, now: later() }).ok);
+    const out = flint(g, p, 12);
+    assert.ok(out.ok, out.message);
+    const waves = Object.fromEntries(out.cells.map((cell) => [cell.result.index, cell.result.wave]));
+    assert.deepEqual(waves, { 12: 1, 6: 1, 7: 1, 8: 1, 11: 1, 16: 1, 17: 1, 18: 1, 14: 2, 19: 2, 22: 2, 23: 2, 24: 2 });
+    assert.equal(out.blasts, 3);
+    assert.equal(out.text, "打火石点着了 TNT：连着炸了 3 个 TNT，炸开 13 格，奖励一共 +1.00；还有 0 个");
+    assert.equal(g.cards[1].opened[0], null);
+    assert.equal(g.cards[1].opened[13].uid, 10002);
+    assert.equal(out.cells.find((cell) => cell.result.index === 18).result.text, "TNT 被引爆，接着炸开");
+    assert.equal(p.points, 100);
+  });
+
+  it("炸到末影水晶、刷怪笼、蜘蛛网：炸掉，不伤人；盾牌不用", () => {
+    const g = shopGame();
+    const p = newPlayer(g, 10001, "小明");
+    const end = newEndCard(g, 9, 3, 3);
+    g.cards[9] = end;
+    end.deck = ["emerald", "crystal", "emerald", "emerald", "tnt", "emerald", "emerald", "emerald", "diamond"];
+    const mine = biomeCard(g, "mine");
+    lay(mine, { 0: "tnt", 1: "cobweb", [mine.size]: "spawner" }, {});
+    p.items.flint = 2;
+    p.shields = 1;
+    p.shield = true;
+    rich(g, p, 100);
+    const first = flint(g, p, 4, later(), 9);
+    assert.ok(first.ok, first.message);
+    assert.equal(first.cells.find((cell) => cell.result.kind === "crystal").result.text, "末影水晶被炸掉了");
+    assert.deepEqual([p.points, shieldsOf(p)], [100 + 60 + 50, 1]);
+    const second = flint(g, p, 0, later(), mine.id);
+    assert.ok(second.ok, second.message);
+    assert.deepEqual(second.cells.map((cell) => cell.result.kind), ["tnt", "cobweb", "spawner", "emerald"]);
+    assert.deepEqual([p.poison ?? 0, p.slow ?? 0, p.points], [0, 0, 220]);
+    assert.deepEqual(second.cells.map((cell) => cell.feed.text), ["用打火石点着了 TNT", "烧掉了蜘蛛网", "炸掉了刷怪笼", "挖到了绿宝石"]);
+  });
+
+  it("没点中：打火石用掉，那一格不挖开，别人看不到；中毒照扣一次", () => {
+    const { g, p } = setup({ 12: "tnt" }, 2);
+    rich(g, p, 100);
+    p.poison = 2;
+    const seq = g.seq;
+    const out = flint(g, p, 11);
+    assert.ok(out.ok, out.message);
+    assert.deepEqual([out.miss, out.cardId, out.index, out.budget], [true, 1, 11, true]);
+    assert.equal(out.text, "没点着：这一格不是 TNT，打火石用掉了，还有 1 个；中毒扣掉 0.05（5%），还要扣 1 次");
+    assert.deepEqual([p.items.flint, p.points, g.seq, g.cards[1].opened[11], "cells" in out], [1, 95, seq, null, false]);
+    assert.equal(out.claimNow, false);
+    // 最后一个也没点中、别的都用完了：该领取了
+    p.chances = 0;
+    assert.equal(flint(g, p, 10).claimNow, true);
+  });
+
+  it("没有打火石、挖开的格子、固定的格子、商人的摊子、以前开的局：用不了，打火石还在", () => {
+    const { g, p } = setup({ 12: "tnt" }, 0);
+    assert.equal(flint(g, p, 12).message, "你手里没有打火石");
+    p.items.flint = 1;
+    assert.ok(dig(g, p, { cardId: 1, index: 3, now: later() }).ok);
+    assert.equal(flint(g, p, 3).message, "打火石要点没挖开的格子，换一格");
+    const trial = biomeCard(g, "trial");
+    const fixed = Number(Object.keys(trial.fixed)[0]);
+    assert.equal(flint(g, p, fixed, later(), trial.id).message, "打火石要点没挖开的格子，换一格");
+    assert.equal(flint(g, p, 3, later(), shopCard(g, "swap").id).message, "这是流浪商人的摊子，没有能挖的格子");
+    assert.equal(flint(g, p, 99).message, "没有这一格");
+    assert.equal(p.items.flint, 1);
+    const old = game({ special: true });
+    const q = newPlayer(old, 10001, "小明");
+    assert.equal(useItem(old, q, { item: "flint", cardId: 1, index: 0, now: later() }).message, "这一局没有打火石");
+  });
+
+  it("镐子用完了手里还有打火石：还能用，不算都挖完；用完才该领取", () => {
+    const { g, p } = setup({ 12: "tnt", 0: "emerald" });
+    p.chances = 0;
+    assert.equal(canDig(p), true);
+    assert.equal(dig(g, p, { cardId: 1, index: 0, now: later() }).message, "镐子用完了，可以用打火石点 TNT");
+    const out = flint(g, p, 12);
+    assert.ok(out.ok, out.message);
+    assert.equal(out.claimNow, true);
+    assert.equal(canDig(p), false);
+  });
+
+  it("深暗之域里炸醒了监守者、奖池分完了：就停在那一格", () => {
+    const g = shopGame();
+    const deep = newCard(g, 50, 5, 0, "deep");
+    g.cards[50] = deep;
+    lay(deep, { 0: "tnt" }, {});
+    delete deep.noiseAt;
+    deep.wardenAt = 3;
+    const p = newPlayer(g, 10001, "小明");
+    p.items.flint = 2;
+    const woke = flint(g, p, 0, later(), deep.id);
+    assert.ok(woke.ok, woke.message);
+    assert.equal(woke.cells.length, 3);
+    assert.equal(deep.closed, true);
+    assert.ok(woke.cells[2].result.text.includes("监守者被你吵醒了"));
+    stack(g, 1, { 12: "tnt" });
+    g.used = g.pool - 25;
+    const last = flint(g, p, 12, later());
+    assert.ok(last.ok, last.message);
+    // TNT 自己 0，接着两颗绿宝石 10 + 10，第三颗只剩 5：奖池分完
+    assert.deepEqual(last.cells.map((cell) => cell.result.amount), [0, 10, 10, 5]);
+    assert.equal(g.over, true);
+    assert.equal(last.claimNow, true);
+  });
+
+  it("末影珍珠的开图奖 10% 是打火石，箱子矿车 15%；只给本人看的里有打火石几个", () => {
+    const seen = { pearl: 0, cart: 0 };
+    for (let n = 0; n < 400; n++) {
+      const g = shopGame({ seed: `flint-${n}` });
+      stack(g, 1, { 7: "pearl" });
+      const p = newPlayer(g, 10001, "小明");
+      const out = dig(g, p, { cardId: 1, index: 7, now: later() });
+      if (out.result.loot === "flint") {
+        seen.pearl += 1;
+        assert.equal(p.items.flint, 1);
+        assert.equal(out.result.text, `末影珍珠！旁边长出了一张新卡，还捡到了${LOOT_WORDS.flint}`);
+        assert.equal(privatePlayer(p, g, clock).items.flint, 1);
+      }
+      const mine = biomeCard(g, "mine");
+      lay(mine, { 0: "minecart" }, {});
+      const cart = dig(g, p, { cardId: mine.id, index: 0, now: later() });
+      if (cart.result.loot === "flint") seen.cart += 1;
+    }
+    assert.ok(Math.abs(seen.pearl - 40) < 22 && Math.abs(seen.cart - 60) < 26, JSON.stringify(seen));
+  });
+});

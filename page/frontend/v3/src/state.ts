@@ -8,7 +8,7 @@ import type { Merge } from './live'
 import { mergeCard, mergeLive, mergeState } from './live'
 import type { Held, Slot } from './items'
 import { isLastDig, leftoversOf, outOfPicks } from './items'
-import type { DigResult, Kind, Live, LiveStep, Me, PublicGame, Shape, State } from './types'
+import type { DigResult, Good, Kind, Live, LiveStep, Me, Prize, PublicGame, Shape, State } from './types'
 import { setMoneyStep } from './types'
 import { money } from './types'
 
@@ -60,6 +60,17 @@ export const summaryOpenAtom = atom<'button' | 'end' | null>(null)
  */
 export type { Slot }
 export const heldAtom = atom<Held | null>(null)
+/** 流浪商人的摊子上点了哪一行、哪一张刮刮卡（再点一次才成交，docs/V3_ITEMS.md §28） */
+export const armedAtom = atom<{ cardId: number; index: number } | null>(null)
+/** 刚成交的一笔：在那一行上飘一下到手的东西 */
+export const tradedAtom = atom<{ cardId: number; index: number; get: [Good, number]; at: number } | null>(null)
+/** 买下的刮刮卡（等着刮开）：哪张卡上的、里面是什么、游戏站说的那句话 */
+export interface Scratch { cardId: number; kind: Prize; count: number; amount?: number; full?: true; text: string }
+export const scratchAtom = atom<Scratch | null>(null)
+/** 打火石没点着的那一格（格子上晃一下） */
+export const fizzleAtom = atom<{ cell: string; at: number } | null>(null)
+/** 打火石炸开一片：一个 TNT 接一个，隔这么久 */
+export const WAVE_MS = 460
 /** 预览在哪：哪张卡的哪一格（形状的中心、火把那个角右下的格子、宝库） */
 export const aimAtom = atom<{ cardId: number; index: number } | null>(null)
 /** 刚用望远镜、藏宝图看到的格子（"卡号:格"）：格子上飘一下看到的是什么 */
@@ -222,8 +233,28 @@ export async function signIn() {
   if (result?.signedIn) await start()
 }
 
+/**
+ * 没刮开的刮刮卡：里面的东西买下时就到手了，但道具栏和待领取先照买之前的显示（只扣了卡钱），
+ * 刮开（或者离开摊子）才显示出来，不然不用刮就看见了。before 是买之前手里的，amount 是刮出的奖励。
+ */
+let veil: { before: Me; amount: number } | null = null
+/** 游戏站说的手里有什么（没遮的） */
+let trueMe: Me | null = null
+const veiled = (me: Me, { before, amount }: { before: Me; amount: number }): Me => ({
+  ...me, points: me.points - amount, chances: before.chances, shield: before.shield, shields: before.shields,
+  spyglasses: before.spyglasses, items: before.items, coal: before.coal, stick: before.stick,
+})
+
+/** 刮开了（或者不看了）：手里的照实显示。 */
+export function unveil() {
+  if (!veil) return
+  veil = null
+  if (trueMe) store.set(meAtom, trueMe)
+}
+
 function setMe(me: Me) {
-  store.set(meAtom, me)
+  trueMe = me
+  store.set(meAtom, veil ? veiled(me, veil) : me)
   const now = Date.now()
   if (me.coolingMs !== undefined) store.set(readyAtAtom, now + me.coolingMs)
   if (me.creeperMs !== undefined) store.set(creeperAtAtom, me.creeperMs === null ? null : now + me.creeperMs)
@@ -252,8 +283,14 @@ function commit(merge: Merge) {
   const uid = store.get(uidAtom)
   const now = Date.now()
   const fresh: Record<string, { mine: boolean; at: number }> = {}
-  for (const cell of merge.opened) if (cell.uid !== uid) fresh[key(cell.cardId, cell.index)] = { mine: false, at: now }
+  // 别人用打火石炸开的：一波一波翻出来（at 在后面的格子到时候才画成挖开的，paint.ts）
+  let waves = 0
+  for (const cell of merge.opened) if (cell.uid !== uid) {
+    fresh[key(cell.cardId, cell.index)] = { mine: false, at: now + ((cell.wave ?? 1) - 1) * WAVE_MS }
+    waves = Math.max(waves, cell.wave ?? 0)
+  }
   if (Object.keys(fresh).length > 0) addFresh(fresh)
+  for (let wave = 1; wave <= waves; wave++) play('tnt', { volume: 0.4, delay: (wave - 1) * WAVE_MS })
   // 新卡（谁挖出来的都一样）：地图上长出来，不在画面里就在边上提醒，镜头不动
   if (merge.grown) {
     const { uid: digger, ...grown } = merge.grown
@@ -387,7 +424,7 @@ function gameOver() {
  * 最后一下之前问一句（docs/V3_ITEMS.md §13）：这一下挖完这一局就挖不动了，手里还有钥匙、望远镜、火把、藏宝图
  * 没用，就先弹“最后一下了”，选“这就是最后一舞”才挖。问了返回 true。
  */
-function askLast(me: Me, by: 'pickaxe' | Shape, go: () => void) {
+function askLast(me: Me, by: 'pickaxe' | Shape | 'flint', go: () => void) {
   if (!isLastDig(me, by)) return false
   const slots = leftoversOf(me)
   if (slots.length === 0) return false
@@ -480,9 +517,11 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
     putDown()
     return false
   }
-  const digs = item.startsWith('pick-')
+  // 打火石和镐子一样：要等冷却、点的那一格先晃着
+  const flint = item === 'flint'
+  const digs = item.startsWith('pick-') || flint
   const me = store.get(meAtom)
-  if (digs && me && !sure && askLast(me, item.slice(5) as Shape, () => void applyItem(item, body, true))) return false
+  if (digs && me && !sure && askLast(me, flint ? 'flint' : item.slice(5) as Shape, () => void applyItem(item, body, true))) return false
   const wait = store.get(readyAtAtom) - Date.now()
   if (digs && wait > 0 && ((store.get(gameAtom)?.rules.digInterval ?? 1) > 1 || store.get(slowUntilAtom) > 0)) {
     toast(`还要等 ${Math.ceil(wait / 1000)} 秒才能再挖`)
@@ -493,7 +532,8 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
   if (digs && cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
   try {
     if (digs && wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait))
-    if (digs) play('dig')
+    if (flint) play('fuse')
+    else if (digs) play('dig')
     const answer = await api.use({ item, ...body })
     setMe(answer.me)
     if (answer.blocked !== undefined) store.set(blockedAtom, answer.blocked)
@@ -504,18 +544,36 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
       return false
     }
     putDown()
+    // 之后的事（领取、收场）等多久：打火石连着炸时等它炸完
+    let after = 1200
     // 附魔镐挖开的格子：一格一条，先接上攒着的推送再放
     if (answer.updates?.length) {
       flushLive()
       applyLive(answer.updates)
       const now = Date.now()
       const fresh: Record<string, { mine: boolean; at: number; result?: DigResult }> = {}
-      for (const result of answer.results ?? []) fresh[key(result.cardId, result.index)] = { mine: true, at: now, result }
+      // 打火石炸开的一波一波翻出来：第几个 TNT 炸的（wave）就晚几拍
+      const delayOf = (result: DigResult) => ((result.wave ?? 1) - 1) * WAVE_MS
+      for (const result of answer.results ?? []) fresh[key(result.cardId, result.index)] = { mine: true, at: now + delayOf(result), result }
       addFresh(fresh)
-      const worst = (answer.results ?? []).map(soundOfResult).find(sound => sound === 'tnt' || sound === 'crystal' || sound === 'block')
-      const best = (answer.results ?? []).map(soundOfResult).find(Boolean)
-      const sound = worst ?? best
-      if (sound) play(sound)
+      if (flint) {
+        const waves = Math.max(1, ...(answer.results ?? []).map(result => result.wave ?? 1))
+        for (let wave = 1; wave <= waves; wave++) play('tnt', { delay: (wave - 1) * WAVE_MS })
+        const best = (answer.results ?? []).filter(result => result.amount > 0).map(soundOfResult).find(Boolean)
+        if (best) play(best, { delay: waves * WAVE_MS })
+        if (answer.text) window.setTimeout(() => toast(answer.text ?? '', 'good'), waves * WAVE_MS)
+        after = Math.max(after, waves * WAVE_MS + 900)
+      } else {
+        const worst = (answer.results ?? []).map(soundOfResult).find(sound => sound === 'tnt' || sound === 'crystal' || sound === 'block')
+        const best = (answer.results ?? []).map(soundOfResult).find(Boolean)
+        const sound = worst ?? best
+        if (sound) play(sound)
+      }
+    }
+    // 打火石没点着：那一格晃一下，说一句
+    if (answer.miss && answer.cardId !== undefined && answer.index !== undefined) {
+      store.set(fizzleAtom, { cell: key(answer.cardId, answer.index), at: Date.now() })
+      play('click')
     }
     const game = store.get(gameAtom)
     if (answer.card && game) commit(mergeCard(game, answer.card))
@@ -534,11 +592,11 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
       const reward = answer.reward?.kind
       store.set(dialogAtom, { type: 'vault', text: answer.text ?? '宝库开了', kind: reward === 'small' ? 'emerald' : reward ?? null })
     }
-    else if (answer.text && !answer.updates?.length && item !== 'spyglass' && item !== 'map' && item !== 'ender') toast(answer.text, 'good')
+    else if (answer.text && !answer.updates?.length && item !== 'spyglass' && item !== 'map' && item !== 'ender') toast(answer.text, answer.miss ? 'info' : 'good')
     // 最后再改奖池还剩多少（附魔镐每格的推送里是那一格当时的数）
     setLeft(answer.left)
-    if (answer.claimNow) window.setTimeout(() => void claim(true), 1200)
-    else if (digs && outOfPicks(answer.me) && totalOf(answer.me) <= 0) window.setTimeout(showEnd, 1200)
+    if (answer.claimNow) window.setTimeout(() => void claim(true), after)
+    else if (digs && outOfPicks(answer.me) && totalOf(answer.me) <= 0) window.setTimeout(showEnd, after)
     return true
   } catch (error) {
     toast(error instanceof ApiError ? error.message : '没用成，稍后再试', 'bad')
@@ -557,6 +615,46 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
 function setLeft(left: number | undefined) {
   const game = store.get(gameAtom)
   if (left !== undefined && game && game.left !== left) store.set(gameAtom, { ...game, left })
+}
+
+let trading = false
+/**
+ * 和流浪商人成交一笔（docs/V3_ITEMS.md §28）：摊子上的第几行，或者（scratch）买第几张刮刮卡。
+ * 没有镐子了也能交易（不看 blocked，游戏站只在领取了、分完了、快截止时不让）；不用等冷却。成交了返回 true。
+ */
+export async function trade(cardId: number, index: number, scratch = false) {
+  if (!api || trading) return false
+  trading = true
+  try {
+    const before = store.get(meAtom)
+    const answer = await api.use({ item: scratch ? 'scratch' : 'trade', cardId, index })
+    if (answer.ok && answer.prize && before) veil = { before, amount: answer.prize.amount ?? 0 }
+    setMe(answer.me)
+    if (answer.blocked !== undefined) store.set(blockedAtom, answer.blocked)
+    const game = store.get(gameAtom)
+    if (answer.card && game) commit(mergeCard(game, answer.card))
+    if (!answer.ok) {
+      toast(answer.message)
+      return false
+    }
+    setLeft(answer.left)
+    if (answer.trade) {
+      store.set(tradedAtom, { cardId, index, get: answer.trade.get, at: Date.now() })
+      play(answer.trade.get[0] === 'money' ? 'emerald' : 'pop')
+      if (answer.trade.made && answer.text) toast(answer.text, 'good')
+    }
+    if (answer.prize) {
+      play('click')
+      store.set(scratchAtom, { cardId, kind: answer.prize.kind, count: answer.prize.count, amount: answer.prize.amount, full: answer.prize.full, text: answer.text ?? '' })
+    }
+    return true
+  } catch (error) {
+    toast(error instanceof ApiError ? error.message : '没成交，稍后再试', 'bad')
+    return false
+  } finally {
+    trading = false
+    store.set(armedAtom, null)
+  }
 }
 
 /** 苦力怕倒数完了：游戏站核对时间，炸掉手上的 20%。 */

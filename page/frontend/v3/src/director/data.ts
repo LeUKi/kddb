@@ -1,13 +1,15 @@
 // 导播台（docs/V3_ITEMS.md §26）的数据：游戏站 GET /v3/api/replay 给的整局（game/worker/replay.mjs），
 // 和按时间轴上第几挖拼出来的地图、精彩、玩家、下载的文件。纯函数，页面和测试共用。
 import { finishedOf } from '../live'
-import type { Biome, Kind, PublicCard, RailShape, Rules, Stats, Torch } from '../types'
+import type { Biome, Kind, PublicCard, PublicShop, RailShape, Rules, Stats, Torch } from '../types'
 import { KIND_NAMES } from '../types'
 
 /** 一挖：s 序号、u 谁、c 卡、i 格、k 挖出什么、t 时刻、v 道具、x 动态里那句话、l 挖完奖池还剩多少（新局才有）；结束后 a 加减多少、p 挖完手上多少、b 盾牌挡住了 */
 export interface ReplayDig { s: number; u: number; c: number; i: number; k: Kind; t: number; v?: string; x?: string; l?: number; a?: number; p?: number; b?: 1 }
 export interface ReplayCard {
-  id: number; x: number; y: number; size: PublicCard['size']; kind?: Biome
+  id: number; x: number; y: number; size: PublicCard['size']; kind?: Biome | 'shop'
+  /** 流浪商人的摊子（docs/V3_ITEMS.md §28）：现在还剩多少（不随时间轴变）；结束后刮刮乐带每张里是什么 */
+  shop?: PublicShop
   fixed?: PublicCard['fixed']; rails?: Record<string, RailShape>; fromEye?: true
   /** 第几挖长出来的（第一张是 0） */
   born: number
@@ -162,7 +164,7 @@ export function cardsAt(replay: Replay, n: number) {
     byId.set(source.id, {
       card: {
         id: source.id, x: source.x, y: source.y, size: source.size,
-        ...(source.kind ? { kind: source.kind } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
+        ...(source.kind ? { kind: source.kind } : {}), ...(source.shop ? { shop: source.shop } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
         ...(source.rails ? { rails: source.rails } : {}), ...(source.fromEye ? { fromEye: true as const } : {}),
         ...(closed ? { closed: true } : {}), ...(torches.length ? { torches } : {}),
         cells, finished: false,
@@ -229,7 +231,7 @@ export function cardsBuilder(replay: Replay) {
       }
       const card: PublicCard = {
         id: source.id, x: source.x, y: source.y, size: source.size,
-        ...(source.kind ? { kind: source.kind } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
+        ...(source.kind ? { kind: source.kind } : {}), ...(source.shop ? { shop: source.shop } : {}), ...(source.fixed ? { fixed: source.fixed } : {}),
         ...(source.rails ? { rails: source.rails } : {}), ...(source.fromEye ? { fromEye: true as const } : {}),
         ...(closed ? { closed: true } : {}), ...(torches.length ? { torches } : {}),
         cells, finished: false,

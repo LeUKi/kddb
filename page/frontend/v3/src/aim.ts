@@ -57,6 +57,12 @@ export function aimInfo(held: Held, card: PublicCard, at: number, me: Me | null,
     if (!cells.some(index => diggable(card, index))) return { cells, skip: [], ok: false, words: '这 4 格都挖开了，换个地方' }
     return { cells, skip: [], ok: true, words: '插在这里' }
   }
+  if (held === 'flint') {
+    // 打火石（docs/V3_ITEMS.md §28）：点的那一格是 TNT 才炸，预览它周围的 3×3（挖开的、固定的不算）
+    const cells = torchArea(card.size, at)
+    if (!diggable(card, at)) return { cells: [at], skip: [], ok: false, words: '要点没挖开的格子' }
+    return { cells, skip: cells.filter(index => !diggable(card, index)), ok: true, words: '点燃这一格' }
+  }
   if (held === 'spyglass') {
     if (!diggable(card, at)) return { cells: [at], skip: [], ok: false, words: '这一格挖开了，换一格' }
     if (me?.peeks.some(peek => peek.cardId === card.id && peek.index === at)) return { cells: [at], skip: [], ok: false, words: '这一格你已经知道了' }

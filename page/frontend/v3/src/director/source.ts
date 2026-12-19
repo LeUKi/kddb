@@ -61,7 +61,7 @@ export async function loadReplay(hongbao: string, ticket: string | null): Promis
 function cardFrom(card: PublicCard, born: number): ReplayCard {
   return {
     id: card.id, x: card.x, y: card.y, size: card.size, born,
-    ...(card.kind ? { kind: card.kind } : {}), ...(card.fixed ? { fixed: card.fixed } : {}),
+    ...(card.kind ? { kind: card.kind } : {}), ...(card.shop ? { shop: card.shop } : {}), ...(card.fixed ? { fixed: card.fixed } : {}),
     ...(card.rails ? { rails: card.rails } : {}), ...(card.fromEye ? { fromEye: true as const } : {}),
   }
 }

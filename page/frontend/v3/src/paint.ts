@@ -4,7 +4,8 @@ import { CARD_BORDER, CARD_PX, cellPx, entranceWave, GAP, PAD } from './camera'
 import type { Held } from './items'
 import { torchArea } from './items'
 import { isBulb, RAIL_TEXTURE, railOf, sculkOf } from './layout'
-import { CELL_COLORS, FRAMES, GROUNDS, ICONS, image } from './thumb'
+import { stallGoods, stallLeft, stallSummary, STALLS } from './shop'
+import { CELL_COLORS, drawAwning, drawTrader, FRAMES, GROUNDS, ICONS, image } from './thumb'
 import type { DigResult, Kind, PublicCard } from './types'
 import { KIND_NAMES, money } from './types'
 
@@ -76,6 +77,8 @@ export interface Live {
   preview: (AimInfo & { at: number }) | null
   /** 刚用望远镜、藏宝图看到的那一格，飘一下是什么 */
   peeked: { index: number; at: number } | null
+  /** 打火石没点着的那一格（飘一句“没点着”） */
+  fizzle: { index: number; at: number } | null
   /** 新长出来：start（Date.now()）以后 land 毫秒落地，格子从 edge 那边翻出来 */
   entrance: { start: number; land: number; edge: Direction } | null
 }
@@ -196,7 +199,7 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
 }
 
 /** 格子上飘的字里道具的短名 */
-const LOOT_NAMES: Record<NonNullable<DigResult['loot']>, string> = { spyglass: '望远镜', map: '藏宝图', key: '钥匙', table: '附魔台', ender: '末影箱', potion: '急迫药水', torch: '火把' }
+const LOOT_NAMES: Record<NonNullable<DigResult['loot']>, string> = { spyglass: '望远镜', map: '藏宝图', key: '钥匙', table: '附魔台', ender: '末影箱', potion: '急迫药水', torch: '火把', flint: '打火石' }
 
 /** 自己挖开一格时格子上飘的字（和以前网页里的一样）。 */
 export function floatText(result: DigResult) {
@@ -206,6 +209,8 @@ export function floatText(result: DigResult) {
   if (result.kind === 'pearl') return result.loot ? `新卡 +1 ${LOOT_NAMES[result.loot]}` : '新卡！'
   if (result.loot) return `+1 ${LOOT_NAMES[result.loot]}`
   if (result.kind === 'shield') return result.blocked ? '挡住了' : '盾牌'
+  // 打火石炸掉的（wave）：TNT、末影水晶、蜘蛛网、刷怪笼都没伤到人
+  if (result.wave && (result.kind === 'tnt' || result.kind === 'crystal' || result.kind === 'cobweb' || result.kind === 'spawner')) return result.kind === 'tnt' ? '炸了' : '炸掉了'
   if (result.kind === 'tnt' || result.kind === 'crystal') return result.blocked ? '挡住了' : '没扣到'
   if (result.kind === 'spyglass') return result.text.startsWith('获得望远镜') ? '+1 望远镜' : '看到一格'
   const got: Partial<Record<DigResult['kind'], string>> = {
@@ -288,7 +293,8 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
   }
 
   // —— 外框：错位投影、底色、边框、里面一圈深色 ——
-  const [frameColor, back] = (biome && FRAMES[biome]) ?? ['#67533e', '#211f20']
+  const stall = card.shop ? STALLS[card.shop.type] : null
+  const [frameColor, back] = stall ? [stall.color, stall.dark] : (biome && FRAMES[biome]) ?? ['#67533e', '#211f20']
   // 当前卡的边框变金；区块卡（试炼密室、废弃矿井、下界、深暗之域）保留自己的颜色，末地宝藏变亮金（和以前的样式一样）
   const border = look.focused ? (end ? '#ffe08a' : biome ? frameColor : GOLD) : frameColor
   ctx.fillStyle = '#11151b'
@@ -309,6 +315,14 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
   rounded(ctx, CARD_BORDER + 1, CARD_BORDER + 1, CARD_PX - CARD_BORDER * 2 - 2, CARD_PX - CARD_BORDER * 2 - 2, 3)
   ctx.stroke()
 
+  // —— 流浪商人的卡（docs/V3_ITEMS.md §28）：没有格子，画摊子；放大到这张卡时里面的几行是网页元素（Stall.tsx）——
+  if (card.shop) {
+    if (!paintStall(ctx, card.shop, look.names)) complete = false
+    if (stallLeft(card.shop) === 0) dim(ctx)
+    ctx.restore()
+    return { complete, busy }
+  }
+
   const ground = (biome && GROUNDS[biome]) ?? GROUNDS.mine ?? 'textures/block/stone.png'
   const tint = COVER_TINT[biome ?? 'normal'] ?? COVER_TINT.normal
   const sculks = sculkOf(card)
@@ -319,8 +333,13 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
   const skipped = new Set(preview?.skip ?? [])
   const floats: { x: number; y: number; side: number; text: string; color: string; t: number }[] = []
 
-  card.cells.forEach((cell, index) => {
+  card.cells.forEach((opened, index) => {
     const { x, y } = cellBox(card, index)
+    const fresh = live?.fresh.get(index)
+    // 打火石炸开的一波一波翻出来：还没轮到的那一波先照没挖开的画（state.ts 把它们的时间排在后面）
+    const waiting = !!fresh && now < fresh.at && !reduced
+    if (waiting) busy = true
+    const cell = waiting ? null : opened
     let flip = 1
     let alpha = 1
     if (entrance && since < Infinity) {
@@ -332,8 +351,7 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         alpha = p
       }
     }
-    const fresh = live?.fresh.get(index)
-    const recent = fresh && now - fresh.at < 2400 && !reduced ? fresh : null
+    const recent = fresh && !waiting && now - fresh.at < 2400 && !reduced ? fresh : null
     if (recent) busy = true
     ctx.save()
     if (flip !== 1 || alpha !== 1) {
@@ -459,6 +477,10 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
           floats.push({ x, y, side, text: KIND_NAMES[peek], color: '#bdf2fb', t: (now - live.peeked.at) / 1600 })
         }
       }
+      if (live?.fizzle?.index === index && now - live.fizzle.at < 1300 && !reduced) {
+        busy = true
+        floats.push({ x, y, side, text: '没点着', color: '#ffb4a8', t: (now - live.fizzle.at) / 1300 })
+      }
       if (digging) {
         // 正在挖：镐子来回挥（.32 秒一下，绕右下角转）
         const size = Math.round(iconSize * 0.92)
@@ -489,6 +511,22 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
           ctx.strokeStyle = '#ffd76a99'
           ctx.lineWidth = 1
           ctx.strokeRect(x + 0.5, y + 0.5, side - 1, side - 1)
+        }
+      } else if (held === 'flint' && preview.ok) {
+        // 打火石：点的那一格亮金边，会炸开的周围一圈橙色；挖开的、不能挖的不画
+        if (index === preview.at) {
+          ctx.fillStyle = '#ff4b4b40'
+          ctx.fillRect(x, y, side, side)
+          glowRect(ctx, x, y, side, side, 2, '#ffe36e80', 12, '#ffe36e', 1)
+          ctx.strokeStyle = '#ffe36e'
+          ctx.lineWidth = 3
+          ctx.strokeRect(x + 1.5, y + 1.5, side - 3, side - 3)
+        } else if (!dug && !skipped.has(index)) {
+          ctx.fillStyle = '#ff9a3c2e'
+          ctx.fillRect(x, y, side, side)
+          ctx.strokeStyle = '#ff9a3c'
+          ctx.lineWidth = 2
+          ctx.strokeRect(x + 1, y + 1, side - 2, side - 2)
         }
       } else if (dug || skipped.has(index) || !preview.ok) {
         dashed(ctx, x + 3, y + 3, side - 6, side - 6, 2, '#f3cc8fa6', 2)
@@ -560,20 +598,7 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
   }
 
   // —— 挖完的卡：灰一点、暗一点（和以前的 grayscale(.75) brightness(.55) 差不多）——
-  if (card.finished) {
-    ctx.save()
-    rounded(ctx, 0, 0, CARD_PX, CARD_PX + 6, 6)
-    ctx.clip()
-    ctx.globalCompositeOperation = 'saturation'
-    ctx.fillStyle = '#808080'
-    ctx.globalAlpha = 0.75
-    ctx.fillRect(0, 0, CARD_PX, CARD_PX + 6)
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = 0.45
-    ctx.fillStyle = '#000'
-    ctx.fillRect(0, 0, CARD_PX, CARD_PX + 6)
-    ctx.restore()
-  }
+  if (card.finished) dim(ctx)
 
   // —— 飘的字（在格子上面，可以出格）——
   for (const item of floats) {
@@ -597,6 +622,81 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
   }
   ctx.restore()
   return { complete, busy }
+}
+
+/** 挖完的卡、收摊了的摊子：灰一点、暗一点。 */
+function dim(ctx: CanvasRenderingContext2D) {
+  ctx.save()
+  rounded(ctx, 0, 0, CARD_PX, CARD_PX + 6, 6)
+  ctx.clip()
+  ctx.globalCompositeOperation = 'saturation'
+  ctx.fillStyle = '#808080'
+  ctx.globalAlpha = 0.75
+  ctx.fillRect(0, 0, CARD_PX, CARD_PX + 6)
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = 0.45
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, CARD_PX, CARD_PX + 6)
+  ctx.restore()
+}
+
+/** 遮阳棚的高（下沿的圆角另外垂下 STALL_DROP）；Stall.tsx 里的几行从它下面排起 */
+export const STALL_AWNING = 22
+export const STALL_DROP = 8
+
+/**
+ * 流浪商人的摊子（外框已经画好）：木板底、遮阳棚；没放大到这张卡时（inside 是 false）再画商人的脸、名字、
+ * 还剩几份和摆着的几样东西——放大以后这些由网页元素来排（Stall.tsx）。缺图返回 false。
+ */
+function paintStall(ctx: CanvasRenderingContext2D, shop: NonNullable<PublicCard['shop']>, inside: boolean) {
+  let complete = true
+  const info = STALLS[shop.type]
+  const edge = CARD_BORDER + 2
+  const width = CARD_PX - edge * 2
+  ctx.save()
+  rounded(ctx, edge, edge, width, width, 3)
+  ctx.clip()
+  // 木板底，压暗（和设计稿一样：一层深色盖在木板上）
+  const planks = tex(TEX.planks)
+  if (planks) for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) ctx.drawImage(planks, edge + col * 48, edge + row * 48, 48, 48)
+  else complete = false
+  ctx.fillStyle = '#0a0d11c7'
+  ctx.fillRect(edge, edge, width, width)
+  drawAwning(ctx, info.color, edge, edge, width, STALL_AWNING, STALL_DROP)
+  ctx.fillStyle = '#0000002e'
+  ctx.fillRect(edge, edge + STALL_AWNING - 3, width, 3)
+  if (!inside) {
+    const face = 120
+    if (!drawTrader(ctx, (CARD_PX - face * 0.8) / 2, 62, face)) complete = false
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = '#f0dcb8'
+    ctx.font = `700 26px ${FONT}`
+    ctx.fillText(info.name, CARD_PX / 2, 204)
+    ctx.fillStyle = '#c9ced3'
+    ctx.font = `500 17px ${FONT}`
+    ctx.fillText(stallSummary(shop), CARD_PX / 2, 240)
+    // 摆着的几样（刮刮乐没有：卡里是什么不知道）
+    const goods = stallGoods(shop).slice(0, 5)
+    const size = 34
+    const gap = 12
+    const start = (CARD_PX - goods.length * size - (goods.length - 1) * gap) / 2
+    goods.forEach((good, at) => {
+      const path = ICON_PATHS[good]
+      const img = path ? tex(path) : null
+      if (img) ctx.drawImage(img, start + at * (size + gap), 284, size, size)
+      else if (path) complete = false
+    })
+  }
+  ctx.restore()
+  return complete
+}
+
+/** 摊子上摆的东西画在画布上用的贴图（和 ItemIcon 的一样）。 */
+const ICON_PATHS: Partial<Record<string, string>> = {
+  pickaxe: 'item/iron_pickaxe.png', torch: 'block/torch.png', coal: 'item/coal.png', stick: 'item/stick.png', spyglass: 'item/spyglass.png',
+  map: 'inventory/map.png', shield: 'inventory/shield.png', key: 'item/trial_key.png', table: 'inventory/enchanting_table.png',
+  flint: 'item/flint_and_steel.png', ender: 'inventory/ender_chest.png', potion: 'item/potion.png',
 }
 
 /** 不能挖的格子：岩浆（含被吞掉的）、装饰（铁轨、铜灯）、宝库。 */

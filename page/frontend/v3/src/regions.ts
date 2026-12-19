@@ -1,11 +1,13 @@
 // 卡周围的说明（docs/V3_ITEMS.md §9）：区块叫什么、点问号看的说明、卡下面的余量和深暗之域的噪音。
 // 纯函数，网页和测试共用。
 import type { IconKind } from '../../src/game'
+import { stallName } from './shop'
 import type { Kind, PublicCard, Rules } from './types'
 import { BIOME_NAMES, currentStep, decimalsOf, stepMinor } from './types'
 
 /** 卡上面那一行的名字：区块名，普通卡是第几张。 */
-export const regionName = (card: Pick<PublicCard, 'id' | 'kind'>) => (card.kind ? BIOME_NAMES[card.kind] : `第 ${card.id} 张卡`)
+export const regionName = (card: Pick<PublicCard, 'id' | 'kind' | 'shop'>) =>
+  card.shop ? stallName(card.shop) : card.kind === 'shop' ? '流浪商人' : card.kind ? BIOME_NAMES[card.kind] : `第 ${card.id} 张卡`
 
 /** 说明弹窗的图标。 */
 export function regionIcon(card: Pick<PublicCard, 'kind'>): IconKind {
@@ -15,20 +17,35 @@ export function regionIcon(card: Pick<PublicCard, 'kind'>): IconKind {
     case 'nether': return 'debris'
     case 'deep': return 'sculk'
     case 'end': return 'eye'
+    // 流浪商人：用绿宝石（和他做买卖用的）
+    case 'shop': return 'emerald'
     default: return 'pickaxe'
   }
 }
 
 /** 点区块名字旁边的问号看的说明（一两段，大白话）。 */
-export function regionAbout(card: Pick<PublicCard, 'kind'>, rules: Pick<Rules, 'items' | 'tntPercent' | 'special' | 'loot'>): string[] {
+export function regionAbout(card: Pick<PublicCard, 'kind' | 'shop'>, rules: Pick<Rules, 'items' | 'tntPercent' | 'special' | 'loot' | 'merchant'>): string[] {
   const cobweb = (rules.items ?? 0) >= 2 ? 10 : 5
+  // 流浪商人（docs/V3_ITEMS.md §28）：四种，各说各的；价钱、份数每个摊子不一样，卖完就收摊
+  if (card.shop || card.kind === 'shop') {
+    const about = {
+      sell: '杂货商卖东西：用待领取的奖励买镐子的次数和道具。花掉的回到奖池。',
+      buy: '回收商收东西：把用不上的镐子次数和道具卖给他，换成待领取的奖励，从奖池里出。',
+      swap: '换货商不收钱：拿一样东西换另一样。',
+      scratch: '刮刮乐卖刮刮卡：用待领取的奖励买一张，买下以后刮开，里面可能是道具、镐子的次数或者 5 份小奖。花掉的回到奖池。',
+    }
+    return [
+      card.shop ? about[card.shop.type] : '流浪商人的摊子，没有能挖的格子。',
+      '价钱和份数每个摊子不一样，每一样有几份，大家共用，卖完为止。点一行，再点一次确认。领取以后不能再交易。',
+    ]
+  }
   switch (card.kind) {
     case 'trial': return [
       '四角和正中的凝灰岩是装饰，不能挖。中间偏左、偏右各有一个宝库：用试炼钥匙点它可以打开一次，开出小奖、钻石、附魔台或盾牌。每个宝库每人只能开一次，一共能开 4 次。',
       rules.loot ? '这张卡里有 2 把试炼钥匙，普通的卡里也偶尔有，挖到末影珍珠也可能捡到。' : '这张卡里有 2 把试炼钥匙，普通的卡里也偶尔有。',
     ]
     case 'mine': return [
-      `中间一行的铁轨是装饰，不能挖。这里有蜘蛛网（下一次挖要多等 ${cobweb} 秒）、刷怪笼（中毒，之后 3 次每挖一次扣待领取的 5%）和箱子矿车（${rules.loot ? '小奖、藏宝图、火把或附魔台' : '小奖、火把或藏宝图'}），煤炭和木棍也多。`,
+      `中间一行的铁轨是装饰，不能挖。这里有蜘蛛网（下一次挖要多等 ${cobweb} 秒）、刷怪笼（中毒，之后 3 次每挖一次扣待领取的 5%）和箱子矿车（${rules.merchant ? '小奖、藏宝图、火把、附魔台或打火石' : rules.loot ? '小奖、藏宝图、火把或附魔台' : '小奖、火把或藏宝图'}），煤炭和木棍也多。`,
     ]
     case 'nether': return [
       '岩浆开局就看得见，不能挖。这张卡上每挖开 3 格，岩浆往旁边流一格，吞掉的格子就没了，里面的奖励留在奖池里。',

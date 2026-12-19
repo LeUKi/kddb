@@ -5,6 +5,12 @@
 //
 // 模拟的人：轮流挖，挑一张没挖完的卡随便一格（偏向最近长出来的卡），道具拿到就用（末影箱等手上
 // 攒到 8 份小奖再用），机会和附魔镐都用完自动领取，不提前收手——rewardFor 也是这样假设的。
+//
+// 流浪商人和打火石（rules.merchant，docs/V3_ITEMS.md §28）怎么用是假设：
+// - 打火石拿到就用，六成点在一格 TNT 上（看过火把、望远镜、别人炸过的），其余随便点一格。
+// - 每轮四分之一的时候去一家还有货的摊子：杂货商买一样（买完手上还剩一半才买，先买镐子）；回收商
+//   卖末影箱，镐子只剩两次以内时把用不上的都卖掉；换货商有得换就换一次；刮刮乐买得起三张才买一张。
+// NO_MERCHANT=1：按这一版以前的局算（没有流浪商人和打火石），和新的比。
 import { budgetLeft, claim, createGame, dig, newPlayer, rulesOf, totalOf, useItem } from "../shared/rules.mjs";
 
 const RUNS = Number(process.argv[2] ?? 40);
@@ -36,6 +42,8 @@ function play({ seed, items, players, chances = 20, level = "normal", interval =
   if (process.env.OLD_SPECIAL) delete rules.special;
   // NO_LOOT=1：按 2026-11-13 以前的局算（挖到珍珠、眼不给道具，箱子矿车没有附魔台，§19），和新的比
   if (process.env.NO_LOOT) delete rules.loot;
+  // NO_MERCHANT=1：按 2026-12-19 以前的局算（没有流浪商人和打火石，§28），和新的比
+  if (process.env.NO_MERCHANT) delete rules.merchant;
   if (budget === undefined) {
     rules.smallReward = 100;
     rules.appleCap = 1000;
@@ -44,7 +52,7 @@ function play({ seed, items, players, chances = 20, level = "normal", interval =
   const random = rng(seed * 7919 + 1);
   const people = Array.from({ length: players }, (_, k) => Object.assign(newPlayer(game, k + 1, `p${k}`), { goal: 4 + Math.floor(random() * 37) }));
   let now = 1_000_000;
-  const stats = { digs: 0, extra: 0, items: {}, biomes: {}, stalled: false };
+  const stats = { digs: 0, extra: 0, items: {}, biomes: {}, stalled: false, trades: {}, paid: {}, lit: 0, missed: 0 };
   const cardList = () => Object.values(game.cards).filter((card) => !card.finished && !card.closed);
   const pickCell = () => {
     const cards = cardList();
@@ -59,9 +67,62 @@ function play({ seed, items, players, chances = 20, level = "normal", interval =
     if (out.ok) stats.items[item] = (stats.items[item] ?? 0) + 1;
     return out;
   };
+  /** 手里有几个（钱是待领取的）。 */
+  const have = (player, good) => good === "money" ? player.points : good === "dig" ? player.chances
+    : good === "coal" || good === "stick" ? player[good] ?? 0 : good === "spyglass" ? player.spyglasses ?? 0
+    : good === "shield" ? player.shields ?? (player.shield ? 1 : 0) : player.items?.[good] ?? 0;
+  /** 在摊子的一行（或一张刮刮卡）上成交一次；paid 记这种摊子让待领取的多了多少（负的是花掉的）。 */
+  const trade = (player, card, index) => {
+    const { type } = card.shop;
+    const before = player.points;
+    const out = useItem(game, player, { item: type === "scratch" ? "scratch" : "trade", cardId: card.id, index, now });
+    if (!out.ok) return false;
+    stats.trades[type] = (stats.trades[type] ?? 0) + 1;
+    stats.paid[type] = (stats.paid[type] ?? 0) + player.points - before;
+    return true;
+  };
+  const visit = (player) => {
+    if (random() >= 0.25) return;
+    const stalls = Object.values(game.cards).filter((card) => card.shop && (card.shop.type === "scratch" ? card.shop.sold.includes(0) : card.shop.rows.some((row) => row.left > 0)));
+    if (stalls.length === 0) return;
+    const card = stalls[Math.floor(random() * stalls.length)];
+    const { shop } = card;
+    if (shop.type === "scratch") {
+      const left = shop.sold.map((sold, index) => (sold ? -1 : index)).filter((index) => index >= 0);
+      if (player.points >= shop.price * 3) trade(player, card, left[Math.floor(random() * left.length)]);
+      return;
+    }
+    const rows = shop.rows.map((row, index) => ({ row, index })).filter(({ row }) => row.left > 0 && have(player, row.give[0]) >= row.give[1]);
+    if (shop.type === "sell") {
+      const can = rows.filter(({ row }) => player.points >= row.give[1] * 2);
+      const pick = can.find(({ row }) => row.get[0] === "dig") ?? can[Math.floor(random() * can.length)];
+      if (pick) trade(player, card, pick.index);
+    } else if (shop.type === "buy") {
+      const leaving = player.chances <= 2;
+      for (const { row, index } of rows) {
+        if (row.give[0] === "dig" || !(row.give[0] === "ender" || leaving)) continue;
+        while (row.left > 0 && have(player, row.give[0]) >= row.give[1]) if (!trade(player, card, index)) break;
+      }
+    } else if (rows.length > 0) {
+      const pick = rows[Math.floor(random() * rows.length)];
+      // 不拿镐子去换别的（镐子换打火石除外），带满盾牌不换盾牌
+      if (pick.row.give[0] !== "dig" || pick.row.get[0] === "flint") trade(player, card, pick.index);
+    }
+  };
   const useItems = (player) => {
     const owned = player.items;
     if (!owned) return;
+    if (rules.merchant) visit(player);
+    if ((owned.flint ?? 0) > 0) {
+      const tnt = cardList().flatMap((card) => card.deck.map((kind, index) => ({ card, index, kind })).filter((cell) => cell.kind === "tnt" && open(card, cell.index)));
+      const at = random() < 0.6 && tnt.length > 0 ? tnt[Math.floor(random() * tnt.length)] : pickCell();
+      const out = at ? use(player, "flint", { cardId: at.card.id, index: at.index }) : null;
+      if (out?.ok && out.miss) stats.missed += 1;
+      else if (out?.ok) {
+        stats.lit += 1;
+        stats.extra += out.results?.length ?? 0;
+      }
+    }
     if (owned.table > 0) for (const choice of ["h", "v", "x"]) if (use(player, "table", { choice }).ok) break;
     if (owned.potion > 0) use(player, "potion");
     if (owned.map > 0) use(player, "map");
@@ -178,8 +239,15 @@ for (const [players, chances, interval, items] of [[5, 20, "1", false], [5, 20, 
   const zero = [];
   const item = {};
   const biomes = {};
+  const trades = {};
+  const paid = {};
+  let lit = 0, missed = 0;
   for (let seed = 1; seed <= RUNS; seed++) {
-    const { totals, game, stats } = play({ seed, items, players, chances, interval, budget: 10000 });
+    const { totals, game, stats, rules } = play({ seed, items, players, chances, interval, budget: 10000 });
+    for (const [key, count] of Object.entries(stats.trades)) trades[key] = (trades[key] ?? 0) + count / RUNS;
+    for (const [key, amount] of Object.entries(stats.paid)) paid[key] = (paid[key] ?? 0) + amount / rules.smallReward / RUNS;
+    lit += stats.lit / RUNS;
+    missed += stats.missed / RUNS;
     shares.push((10000 - budgetLeft(game)) / 10000);
     spreads.push(totals.at(-1) / Math.max(1, median(totals)));
     overs.push(game.over ? 1 : 0);
@@ -191,6 +259,9 @@ for (const [players, chances, interval, items] of [[5, 20, "1", false], [5, 20, 
   if (!items) continue
   console.log(`      每人用道具：${Object.entries(item).map(([key, value]) => `${key} ${value.toFixed(2)}`).join("，")}`);
   console.log(`      每局的卡：${Object.entries(biomes).map(([key, value]) => `${key} ${value.toFixed(1)}`).join("，")}`);
+  // 流浪商人：每局成交几次、待领取的一共多了几份小奖（负的是回奖池的）；打火石点中、没点中几次
+  if (Object.keys(trades).length > 0 || lit + missed > 0)
+    console.log(`      每局交易：${Object.entries(trades).map(([key, value]) => `${key} ${value.toFixed(1)} 次 ${(paid[key] ?? 0).toFixed(1)} 份`).join("，")}；打火石点中 ${lit.toFixed(1)}，没点中 ${missed.toFixed(1)}`);
 }
 
 // 3. 真人会见好就收：同样按预计人数算的奖池，旧局和新局发出去多少

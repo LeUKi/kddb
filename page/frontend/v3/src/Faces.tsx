@@ -6,6 +6,18 @@ import type { CSSProperties } from 'react'
 
 export type Face = 'creeper' | 'warden'
 
+/**
+ * 流浪商人的脸（docs/V3_ITEMS.md §28）：实体贴图 wandering_trader.png（64×64）正面的头，8,8 起 8×10（带兜帽），
+ * 鼻子 26,2 起 2×4，从头的第 7 行垂到头下面一行。size 是高，宽是高的 0.8。
+ */
+export function TraderFace({ size }: { size: number }) {
+  const unit = size / 10
+  const sheet = `${unit * 64}px ${unit * 64}px`
+  return <span className="trader-face" style={{ width: unit * 8, height: size, backgroundImage: 'var(--trader)', backgroundSize: sheet, backgroundPosition: `${-unit * 8}px ${-unit * 8}px` }} aria-hidden="true">
+    <i style={{ left: unit * 3, top: unit * 7, width: unit * 2, height: unit * 4, backgroundImage: 'var(--trader)', backgroundSize: sheet, backgroundPosition: `${-unit * 26}px ${-unit * 2}px` }} />
+  </span>
+}
+
 /** 一张脸，size 见方；样式和道具图标一样（.item-icon），收益图上的小图标、评语的图标都用它。 */
 export function FaceIcon({ who, size }: { who: Face; size: number }) {
   const style: CSSProperties = who === 'creeper'

@@ -48,7 +48,8 @@ export function eyeCardsOf(cards: PublicCard[], eyeEvery: number | undefined): S
   if (!eyeEvery) return eyes
   let nth = 0
   for (const card of [...cards].sort((a, b) => a.id - b.id)) {
-    if (isSpecial(card)) continue
+    // 流浪商人的卡没有格子，游戏站数第几张时也不算它（docs/V3_ITEMS.md §28）
+    if (isSpecial(card) || card.kind === 'shop') continue
     nth += 1
     if (card.left ? (card.left.eye ?? 0) > 0 : nth % eyeEvery === 0 && !card.cells.some(cell => cell?.kind === 'eye')) eyes.add(card.id)
   }
@@ -62,6 +63,6 @@ export function eyeStatus(cards: PublicCard[], eyeEvery: number | undefined): Ey
   const eyes = eyeCardsOf(cards, eyeEvery)
   const eye = cards.find(card => eyes.has(card.id))
   if (eye) return { kind: 'eye', card: eye }
-  const normal = cards.filter(card => !isSpecial(card)).length
+  const normal = cards.filter(card => !isSpecial(card) && card.kind !== 'shop').length
   return { kind: 'coming', cards: eyeEvery - (normal % eyeEvery) }
 }

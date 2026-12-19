@@ -61,6 +61,8 @@ export interface PaintInput {
   held: Held | null
   preview: (AimInfo & { at: number }) | null
   peeked: { cardId: number; index: number; at: number } | null
+  /** 打火石没点着的那一格 */
+  fizzle: { cardId: number; index: number; at: number } | null
   entrance: { cardId: number; edge: Direction; land: number; start: number } | null
   /** 指着的卡（全图、附近，挖卡那一级的邻卡）、当前卡上指着、按着的格 */
   hoverCard: number | null
@@ -286,7 +288,8 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
           const entrance = p.entrance?.cardId === card.id ? p.entrance : null
           const woke = !!card.closed && !!card.wokeBy?.at && p.hbNow() - card.wokeBy.at < 4000
           const peeked = p.peeked?.cardId === card.id && now - p.peeked.at < 1600 ? p.peeked : null
-          const moving = pending.size > 0 || [...fresh.values()].some(item => now - item.at < 2400) || !!entrance || woke || !!peeked
+          const fizzle = p.fizzle?.cardId === card.id && now - p.fizzle.at < 1300 ? p.fizzle : null
+          const moving = pending.size > 0 || [...fresh.values()].some(item => now - item.at < 2400) || !!entrance || woke || !!peeked || !!fizzle
           const interactive = p.level === 2 && current
           if ((moving && !p.reduced) || interactive) {
             const live: Live = {
@@ -295,6 +298,7 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
               cooling: interactive && p.cooling, diggable: interactive && p.diggable,
               held: interactive ? p.held : null, preview: interactive ? p.preview : null,
               peeked: peeked ? { index: peeked.index, at: peeked.at } : null,
+              fizzle: fizzle ? { index: fizzle.index, at: fizzle.at } : null,
               entrance: entrance ? { start: entrance.start, land: entrance.land, edge: entrance.edge } : null,
             }
             ctx.save()

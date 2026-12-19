@@ -14,10 +14,10 @@ import type { PublicCard } from './types'
 // （跟着拖动走，按镜头缩放反着缩，屏幕上一直一样大）；指针用 CSS 补间滑到新位置，停下就不画。
 
 /**
- * 指针上画的道具（号码随指针发给游戏站，只能往后加）：镐子、冷却中的镐子、附魔镐、火把、钥匙。图标是
+ * 指针上画的道具（号码随指针发给游戏站，只能往后加）：镐子、冷却中的镐子、附魔镐、火把、钥匙、打火石。图标是
  * cursor.ts 画好的 --tool-*，和自己的指针一样。拿着望远镜时不发指针。
  */
-export const TOOLS = ['pick', 'cool', 'ench', 'torch', 'key'] as const
+export const TOOLS = ['pick', 'cool', 'ench', 'torch', 'key', 'flint'] as const
 /** 同屏最多画几个指针（离当前卡近的优先），多的不画 */
 const MAX_POINTERS = 20
 const NO_WATCHERS: Watcher[] = []

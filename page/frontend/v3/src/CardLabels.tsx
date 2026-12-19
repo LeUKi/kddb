@@ -7,6 +7,7 @@ import { CARD_PX, SLOT_PX } from './camera'
 import { McText } from './McText'
 import { Watchers } from './Peers'
 import { aboutMoney, chanceWords, dangersOf, decayingNoiseOf, leftoversOf, leftShown, nearestOpenOf, noiseOf, regionName, richestOf } from './regions'
+import { stallSummary } from './shop'
 import { dialogAtom, digIntervalAtom, focusRequestAtom, gameAtom, hongbaoAtom, uidAtom } from './state'
 import type { Kind, PublicCard, WokeBy } from './types'
 import { KIND_NAMES, money } from './types'
@@ -35,18 +36,20 @@ export function CardLabels({ card }: { card: PublicCard }) {
     <div className="card-head">
       {/* 谁在看紧挨着区块名字（2026-11-13 用户：靠近区块说明，看得出是这张卡的） */}
       <span className="card-head-start">
-        <button type="button" className={`region-name is-${card.kind ?? 'normal'}`} onClick={() => setDialog({ type: 'region', cardId: card.id })}
+        <button type="button" className={`region-name is-${card.shop ? `shop is-${card.shop.type}` : card.kind ?? 'normal'}`} onClick={() => setDialog({ type: 'region', cardId: card.id })}
           aria-label={`${regionName(card)}：点开看说明`}>
           {regionName(card)}<i aria-hidden="true">?</i>
         </button>
         <Watchers cardId={card.id} />
       </span>
-      {deep && shown ? <Leftovers card={card} /> : <span className="card-progress">
-        {card.finished ? '挖完了' : `已挖 ${dug}/${card.cells.length - fixed}`}
-      </span>}
+      {/* 流浪商人的摊子（docs/V3_ITEMS.md §28）：右边写还剩几份，下面没有余量 */}
+      {card.shop ? <span className="card-progress">{stallSummary(card.shop)}</span>
+        : deep && shown ? <Leftovers card={card} /> : <span className="card-progress">
+          {card.finished ? '挖完了' : `已挖 ${dug}/${card.cells.length - fixed}`}
+        </span>}
     </div>
     <div className="card-foot">
-      {deep ? <Noise card={card} /> : shown ? <Leftovers card={card} /> : <NextOpen card={card} />}
+      {card.shop ? null : deep ? <Noise card={card} /> : shown ? <Leftovers card={card} /> : <NextOpen card={card} />}
     </div>
   </motion.div>
 }

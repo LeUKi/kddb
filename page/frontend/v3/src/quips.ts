@@ -196,7 +196,7 @@ export const QUIPS: Record<QuipKey, { icon: QuipIcon; lines: [string, string][] 
 }
 
 /** 逐格记录里不是挖格子的几种 */
-const NOT_DIGS = new Set<Step['k']>(['poison', 'creeper', 'warden', 'ender', 'vault'])
+const NOT_DIGS = new Set<Step['k']>(['poison', 'creeper', 'warden', 'ender', 'vault', 'trade'])
 
 /** 这一局的几个数（条件和换进句子里的都从这里来）。 */
 export function factsOf(summary: Pick<Summary, 'me' | 'top' | 'over'>, uid: number | null) {
@@ -204,7 +204,7 @@ export function factsOf(summary: Pick<Summary, 'me' | 'top' | 'over'>, uid: numb
   const trail = me.trail ?? []
   const digs = trail.filter(step => !NOT_DIGS.has(step.k))
   const count = (kind: Step['k']) => digs.filter(step => step.k === kind).length
-  const booms = digs.filter(step => (step.k === 'tnt' || step.k === 'crystal') && !step.b).length
+  const booms = digs.filter(step => (step.k === 'tnt' || step.k === 'crystal') && !step.b && !step.f).length
   const gains = digs.filter(step => step.a > 0)
   const gained = gains.reduce((sum, step) => sum + step.a, 0)
   const best = Math.max(0, ...trail.map(step => step.a))

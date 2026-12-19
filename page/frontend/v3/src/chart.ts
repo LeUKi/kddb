@@ -18,7 +18,7 @@ export interface Marker {
 }
 
 /** 图上拖到的那一步：位置、第几次挖（不是挖的没有）、是什么、加减多少、之后待领取多少。 */
-export interface Point { x: number; y: number; step: number; dig?: number; kind: Step['k']; amount: number; points: number; blocked?: true }
+export interface Point { x: number; y: number; step: number; dig?: number; kind: Step['k']; amount: number; points: number; blocked?: true; /** 打火石炸掉的（没伤到人） */ blasted?: true }
 
 export interface Chart {
   /** 折线 */
@@ -50,8 +50,8 @@ const markOf = (kind: Step['k'], step: Step): Mark | null => {
   return null
 }
 
-/** 逐格记录里不是挖格子的几种（有道具栏的局）：中毒、苦力怕、监守者、末影箱、宝库 */
-const NOT_DIGS = new Set<string>(['poison', 'creeper', 'warden', 'ender', 'vault'])
+/** 逐格记录里不是挖格子的几种（有道具栏的局）：中毒、苦力怕、监守者、末影箱、宝库、和流浪商人的买卖 */
+const NOT_DIGS = new Set<string>(['poison', 'creeper', 'warden', 'ender', 'vault', 'trade'])
 
 /** 从 0 分开始，第 i 格挖完是 trail[i - 1].p；横轴按挖的次数平分。 */
 export function chartOf(trail: Step[], box: ChartBox = CHART): Chart {
@@ -73,7 +73,7 @@ export function chartOf(trail: Step[], box: ChartBox = CHART): Chart {
     const dig = NOT_DIGS.has(step.k) ? undefined : (digs += 1)
     const x = round(xOf(index + 1))
     const y = round(yOf(step.p))
-    stepPoints.push({ x, y, step: index + 1, ...(dig ? { dig } : {}), kind: step.k, amount: step.a, points: step.p, ...(step.b ? { blocked: true as const } : {}) })
+    stepPoints.push({ x, y, step: index + 1, ...(dig ? { dig } : {}), kind: step.k, amount: step.a, points: step.p, ...(step.b ? { blocked: true as const } : {}), ...(step.f ? { blasted: true as const } : {}) })
     const mark = markOf(step.k, step)
     if (mark) markers.push({ x, y, mark, step: index + 1, dig: dig ?? digs, kind: step.k, amount: step.a })
   })
@@ -93,7 +93,7 @@ export function chartOf(trail: Step[], box: ChartBox = CHART): Chart {
   }
 }
 
-const STEP_NAMES: Partial<Record<Step['k'], string>> = { poison: '中毒', creeper: '苦力怕', warden: '监守者', ender: '存进末影箱', vault: '宝库' }
+const STEP_NAMES: Partial<Record<Step['k'], string>> = { poison: '中毒', creeper: '苦力怕', warden: '监守者', ender: '存进末影箱', vault: '宝库', trade: '流浪商人' }
 
 /** 拖到 x（图的坐标）时最近的那一步。 */
 export function pointAt(chart: Pick<Chart, 'points'>, x: number) {
@@ -113,12 +113,12 @@ export function pointWords(point: Point, money: (points: number) => string, name
 /** 每一样的颜色（条形码、图例、线上的小点）：照物品本身；盾牌挡住蓝；不加不减的灰。 */
 export const COLORS: Record<string, string> = {
   emerald: '#41d36b', diamond: '#4fe0e0', apple: '#ffcf40', debris: '#c47b55', minecart: '#c99b5c', vault: '#6fd8ff', pearl: '#2fa78f', eye: '#9ccf4a',
-  blocked: '#8fb4ff', tnt: '#e8473d', crystal: '#d77bff', poison: '#b6d34a', creeper: '#5fbf4f', warden: '#2aa3ad', ender: '#3c8f7f', other: '#5b6068',
+  blocked: '#8fb4ff', tnt: '#e8473d', crystal: '#d77bff', poison: '#b6d34a', creeper: '#5fbf4f', warden: '#2aa3ad', ender: '#3c8f7f', trade: '#6f9be0', other: '#5b6068',
 }
 /** 踩到 TNT、末影水晶却没扣到（手上是 0）也算踩雷，照它的颜色画 */
-const isBomb = (point: Pick<Point, 'kind'>) => point.kind === 'tnt' || point.kind === 'crystal'
-const keyOf = (point: Pick<Point, 'kind' | 'blocked' | 'amount'>) => (point.blocked ? 'blocked' : point.amount === 0 && !isBomb(point) ? 'other' : point.kind)
-export const colorOf = (point: Pick<Point, 'kind' | 'blocked' | 'amount'>) => COLORS[keyOf(point)] ?? COLORS.other
+const isBomb = (point: Pick<Point, 'kind' | 'blasted'>) => (point.kind === 'tnt' || point.kind === 'crystal') && !point.blasted
+const keyOf = (point: Pick<Point, 'kind' | 'blocked' | 'amount' | 'blasted'>) => (point.blocked ? 'blocked' : point.amount === 0 && !isBomb(point) ? 'other' : point.kind)
+export const colorOf = (point: Pick<Point, 'kind' | 'blocked' | 'amount' | 'blasted'>) => COLORS[keyOf(point)] ?? COLORS.other
 
 /**
  * 线上挂图标的几步：按加减多少挑（挡住的按最高点的十分之一算），绿宝石和中毒那种小的不挂，图上挨得比 gap 近的跳过，
@@ -147,7 +147,7 @@ export function barsOf(chart: Pick<Chart, 'points'>) {
   }))
 }
 
-const LEGEND = ['debris', 'diamond', 'apple', 'minecart', 'vault', 'emerald', 'pearl', 'eye', 'blocked', 'tnt', 'crystal', 'poison', 'creeper', 'warden', 'ender', 'other']
+const LEGEND = ['debris', 'diamond', 'apple', 'minecart', 'vault', 'emerald', 'pearl', 'eye', 'blocked', 'tnt', 'crystal', 'poison', 'creeper', 'warden', 'ender', 'trade', 'other']
 /** 图例：这一局出现过的几样（有加减的、挡住的），每样几次；不加不减的合成“其他”。 */
 export function legendOf(chart: Pick<Chart, 'points'>) {
   const counts = new Map<string, number>()
@@ -171,7 +171,8 @@ export function statsOf(trail: Step[]) {
     if (NOT_DIGS.has(step.k)) continue
     digs += 1
     if (step.a > 0) gained += step.a
-    if (step.k === 'tnt' || step.k === 'crystal') streak = 0
+    // 打火石炸掉的 TNT、末影水晶（f）没踩到，不算踩雷
+    if ((step.k === 'tnt' || step.k === 'crystal') && !step.f) streak = 0
     else longest = Math.max(longest, (streak += 1))
   }
   return { digs, average: digs ? Math.round(gained / digs) : 0, longest, blocked, lost: bomb + poison + other, bomb, poison, other }

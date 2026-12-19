@@ -51,6 +51,7 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   special?: 2,
  *   craftTorches?: 4,
  *   loot?: 1,
+ *   merchant?: 1,
  *   step?: string,
  *   hint?: 'hide',
  * }} Rules
@@ -70,27 +71,37 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  * （rules.special: 2，docs/V3_ITEMS.md §16、§17）：fromEye（末影之眼开的特殊区块）；深暗之域不再有 wardenAt，
  * 改成 noise / noiseAt（噪音会随时间退）和 wokeBy（谁吵醒了监守者、被抢走多少）。
  * @typedef {{
- *   id: number, x: number, y: number, size: Size, kind?: 'end'|Biome,
+ *   id: number, x: number, y: number, size: Size, kind?: 'end'|Biome|'shop',
  *   composition: Composition, deck: Kind[], opened: (OpenCell|null)[],
  *   finished: boolean,
  *   fixed?: Record<string, FixedKind>, vaults?: Record<string, number>, torches?: Torch[],
  *   wardenAt?: number, closed?: boolean, rails?: Record<string, import('./layouts.mjs').RailShape>,
  *   fromEye?: true, noise?: number, noiseAt?: number, wokeBy?: { uid: number, name: string, amount: number, at: number },
- *   born?: number,
+ *   born?: number, shop?: Shop,
  * }} Card
+ * 流浪商人的卡（kind 'shop'，rules.merchant，docs/V3_ITEMS.md §28）：5×5，没有能挖的格子（都是固定的装饰），shop 是摊子。
  */
 /** @typedef {{ cardId: number, index: number, kind: Kind }} Peek */
-/** 挖到末影珍珠、末影之眼、箱子矿车另得的一样道具（rules.loot，docs/V3_ITEMS.md §19） @typedef {'spyglass'|'map'|'key'|'table'|'ender'|'potion'|'torch'} Loot */
+/** 挖到末影珍珠、末影之眼、箱子矿车另得的一样道具（rules.loot，docs/V3_ITEMS.md §19；打火石只在 rules.merchant 的局） @typedef {'spyglass'|'map'|'key'|'table'|'ender'|'potion'|'torch'|'flint'} Loot */
+/** 能交易的东西（docs/V3_ITEMS.md §28）：money 是待领取的钱（数量是多少个最小单位），dig 是镐子的次数 @typedef {'money'|'dig'|'torch'|'coal'|'stick'|'spyglass'|'map'|'shield'|'key'|'table'|'flint'|'ender'|'potion'} Good */
+/** 摊子上的一行：给出 give、得到 get（东西和数量），还能成交 left 次 @typedef {{ give: [Good, number], get: [Good, number], left: number }} TradeRow */
+/** 刮刮卡里是什么：cash 是 5 份小奖 @typedef {'coal'|'torch'|'spyglass'|'map'|'dig'|'shield'|'table'|'flint'|'cash'} Prize */
+/**
+ * 流浪商人的摊子：sell 杂货商（用待领取的买）、buy 回收商（卖给他）、swap 换货商（东西换东西），都是几行交易；
+ * scratch 刮刮乐：price 一张多少，tickets 每张里是什么（不公开），sold 卖出了没有。
+ * @typedef {{ type: 'sell'|'buy'|'swap', rows: TradeRow[] } | { type: 'scratch', price: number, tickets: Prize[], sold: (0|1)[] }} Shop
+ */
 /**
  * 挖一格的结果。burned：这一挖让岩浆吞掉的格子；warden：唤醒监守者被扣掉的分；
  * poison：这次动作中毒扣掉的分（附魔镐一次只算一次，记在第一格）。
  * @typedef {{
  *   kind: Kind, cardId: number, index: number, amount: number,
  *   blocked: boolean, text: string, newCardId: number|null,
- *   burned?: { index: number, kind: Kind }[], warden?: number, poison?: number, loot?: Loot,
+ *   burned?: { index: number, kind: Kind }[], warden?: number, poison?: number, loot?: Loot, wave?: number,
  * }} Result
+ * wave：打火石炸开的格子是第几个 TNT 炸的（从 1 起，网页一波一波放）。
  */
-/** 手里的道具（新局）。 @typedef {{ torch: number, map: number, potion: number, ender: number, table: number, key: number, pick: Record<Shape, number> }} Bag */
+/** 手里的道具（新局）；flint 打火石只在 rules.merchant 的局有。 @typedef {{ torch: number, map: number, potion: number, ender: number, table: number, key: number, flint?: number, pick: Record<Shape, number> }} Bag */
 /**
  * shield：手里有没有盾牌（以前开的局只记这个）。新局（rules.items）另记 shields 几面盾牌、
  * spyglasses 几个望远镜，shield 跟着 shields 变，老网页照样看得懂；还有道具（items）、
@@ -111,8 +122,9 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
 /**
  * 逐格记录（收益曲线用）：挖到什么（k）、这一格加减多少分（a）、之后手上加末影箱一共多少分（p）、
  * 盾牌挡住了（b: 1）。新局另有不是格子的几步：poison 中毒、creeper 苦力怕、warden 监守者、
- * ender 存进末影箱（a 是毁掉的那一半）、vault 宝库开出的分。开始记录以前就来过的人没有 trail。
- * @typedef {{ k: Kind|'poison'|'creeper'|'warden'|'ender'|'vault', a: number, p: number, b?: 1 }} Step
+ * ender 存进末影箱（a 是毁掉的那一半）、vault 宝库开出的分、trade 和流浪商人的一笔买卖（花掉是负的）。
+ * f: 1 是打火石炸掉的危险（没伤到人）。开始记录以前就来过的人没有 trail。
+ * @typedef {{ k: Kind|'poison'|'creeper'|'warden'|'ender'|'vault'|'trade', a: number, p: number, b?: 1, f?: 1 }} Step
  */
 /** @typedef {{ uid: number, name: string, points: number }} TopEntry */
 /**
@@ -126,7 +138,7 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   version: 3, seed: string, rules: Rules,
  *   pool: number, used: number,
  *   openedAt: number, deadlineAt: number|null,
- *   cards: Record<string, Card>, slots: Record<string, number>, nextCardId: number,
+ *   cards: Record<string, Card>, slots: Record<string, number>, nextCardId: number, shopsDue?: number,
  *   feed: FeedItem[], seq: number,
  *   stats: { digs: number, players: number, claimed: number, claimedPoints: number },
  *   over: boolean,
@@ -186,10 +198,17 @@ export const PEARL_LOOT = /** @type {const} */ ([["spyglass", 35], ["map", 65], 
 export const PEARL_LOOT_SLOW = /** @type {const} */ ([["potion", 20], ["spyglass", 48], ["map", 72], ["key", 92], ["table", 100]]);
 export const EYE_LOOT = /** @type {const} */ ([["table", 50], ["ender", 100]]);
 export const MINECART_LOOT = /** @type {const} */ ([["small", 50], ["map", 75], ["torch", 85], ["table", 100]]);
+/**
+ * 有打火石的局（rules.merchant，docs/V3_ITEMS.md §28）：末影珍珠的开图奖 10% 是打火石（挖掘间隔 ≥3 秒的局 8%），
+ * 箱子矿车 15%，别的按比例让。
+ */
+const PEARL_LOOT_FLINT = /** @type {const} */ ([["spyglass", 30], ["map", 55], ["key", 80], ["table", 90], ["flint", 100]]);
+const PEARL_LOOT_SLOW_FLINT = /** @type {const} */ ([["potion", 20], ["spyglass", 44], ["map", 64], ["key", 84], ["table", 92], ["flint", 100]]);
+const MINECART_LOOT_FLINT = /** @type {const} */ ([["small", 45], ["map", 60], ["torch", 70], ["table", 85], ["flint", 100]]);
 /** 以前开的局的箱子矿车：小奖 50、火把 25、藏宝图 25 */
 const MINECART_OLD = /** @type {const} */ ([["small", 50], ["torch", 75], ["map", 100]]);
 export const LOOT_WORDS = /** @type {Record<Loot, string>} */ ({
-  spyglass: "一个望远镜", map: "一张藏宝图", key: "一把试炼钥匙", table: "一个附魔台", ender: "一个末影箱", potion: "一瓶急迫药水", torch: "一个火把",
+  spyglass: "一个望远镜", map: "一张藏宝图", key: "一把试炼钥匙", table: "一个附魔台", ender: "一个末影箱", potion: "一瓶急迫药水", torch: "一个火把", flint: "一个打火石",
 });
 /** 中毒：挖到刷怪笼以后这么多次挖掘，每次扣手上的百分之几（盾牌挡不住）。 */
 export const POISON_TIMES = 3;
@@ -236,6 +255,13 @@ const BIOME_ODDS = /** @type {const} */ ([["normal", 55], ["trial", 67], ["mine"
 export const BIOME_NAMES = /** @type {Record<Biome, string>} */ ({ trial: "试炼密室", mine: "废弃矿井", nether: "下界", deep: "深暗之域" });
 const PEARL_ODDS = /** @type {const} */ ([["normal", 50], ["mine", 90], ["trial", 100]]);
 const EYE_ODDS = /** @type {const} */ ([["end", 50], ["deep", 75], ["nether", 100]]);
+/**
+ * 有流浪商人的局（rules.merchant，docs/V3_ITEMS.md §28）：末影珍珠长卡时 8% 抽中流浪商人，从普通卡里分：
+ * 普通 42、流浪商人 8、废弃矿井 40、试炼密室 10。抽中时这张新卡照旧长一张普通卡（摊子没有格子、没有末影珍珠，
+ * 顶替新卡的话地图会长不动；每张卡一颗珍珠的局里更是几乎没有能顶替的时候），摊子记在 game.shopsDue 上，
+ * 下一次没长新卡的挖掘时摆在那张卡旁边（digCell）。
+ */
+const PEARL_ODDS_SHOP = /** @type {const} */ ([["normal", 42], ["shop", 50], ["mine", 90], ["trial", 100]]);
 /**
  * 深暗之域第 2 版（docs/V3_ITEMS.md §16）：噪音谁挖都加一，没人挖时慢慢退（每 NOISE_DECAY_MS 退一，挖掘间隔长的局按
  * 间隔的 5 倍）；过了格子数的 WARDEN_FROM 以后，每挖一格都有机会惊醒监守者，越吵越大，最吵时 WARDEN_MAX。
@@ -363,6 +389,8 @@ export function rulesOf(/** @type {Record<string, unknown>} */ params, /** @type
     craftTorches: CRAFT_TORCHES,
     // 开图有奖、附魔台多几个地方（2026-11-13 起，docs/V3_ITEMS.md §19）；以前开的局没有这一项，照旧
     loot: 1,
+    // 流浪商人和打火石（2026-12-19 起，docs/V3_ITEMS.md §28）；以前开的局没有这一项，照旧
+    merchant: 1,
     // 余量提示（判定器第 13 版，docs/V3_ITEMS.md §25）：不显示时每张卡还剩什么不发给网页；旧判定器没有这一项，是显示
     ...(params.hint === "hide" ? { hint: /** @type {const} */ ("hide") } : {}),
   });
@@ -399,9 +427,11 @@ export function averageUnits(/** @type {Difficulty} */ difficulty, items = false
  * 普通和废弃矿井，下界、深暗之域少了，sim-items.mjs 60 局（3 秒一下）每次机会发出去的是以前的 0.824 / 0.828 / 0.825
  * （简单 1.193/1.447、普通 0.959/1.158、困难 0.517/0.627），上面的几成都乘 0.825。2026-11-13 开图有奖（rules.loot，§19）：
  * 附魔台、钥匙多了，sim-items.mjs 1000 局每次机会发出去的是以前的 1.055 / 1.048 / 1.042（简单 1.275/1.209、普通
- * 1.028/0.981、困难 0.548/0.526），各乘上去（绿宝石便宜半成）。
+ * 1.028/0.981、困难 0.548/0.526），各乘上去（绿宝石便宜半成）。2026-12-19 流浪商人和打火石（rules.merchant，§28）：
+ * 打火石白挖一片，买东西的钱回奖池，sim-items.mjs 1000 局每次机会发出去的是以前的 1.012 / 1.020 / 1.038（简单
+ * 1.290/1.275、普通 1.049/1.028、困难 0.569/0.548），各乘上去。
  */
-export const ITEMS_UNITS = /** @type {const} */ ({ easy: 0.654, normal: 0.576, tough: 0.37, hard: 0.576, hell: 0.37 });
+export const ITEMS_UNITS = /** @type {const} */ ({ easy: 0.662, normal: 0.588, tough: 0.384, hard: 0.588, hell: 0.384 });
 
 /**
  * 末影之眼的三档（判定器第 11 版的少 / 正常 / 多 = 每 5 / 3 / 2 张卡一颗，docs/V3_ITEMS.md §14）：眼多，
@@ -530,13 +560,17 @@ function newItemsCard(/** @type {Game} */ game, /** @type {number} */ id, /** @t
   const int = randomOf(game.seed, `card:${id}`);
   const { rules } = game;
   // 第几张：末地宝藏和末影之眼开的特殊区块不算（“每几张卡一颗眼”只数珍珠长的）
-  const nth = Object.values(game.cards).filter((other) => other.kind !== "end" && !other.fromEye).length + 1;
+  // 流浪商人的卡没有格子，也不算
+  const nth = Object.values(game.cards).filter((other) => other.kind !== "end" && other.kind !== "shop" && !other.fromEye).length + 1;
   /** @type {'normal'|Biome} */
   let biome = forced ?? "normal";
   if (!forced && nth > 1) {
     const roll = int(0, 99);
-    const odds = (rules.special ?? 0) >= 2 ? PEARL_ODDS : BIOME_ODDS;
-    biome = /** @type {'normal'|Biome} */ (odds.find(([, upTo]) => roll < upTo)?.[0] ?? "normal");
+    const odds = (rules.special ?? 0) >= 2 ? (shopsOn(rules) ? PEARL_ODDS_SHOP : PEARL_ODDS) : BIOME_ODDS;
+    const drawn = odds.find(([, upTo]) => roll < upTo)?.[0] ?? "normal";
+    // 抽中流浪商人：这张照旧长普通卡，摊子记一笔，下一次挖掘时摆出来（见 PEARL_ODDS_SHOP）
+    if (drawn === "shop") game.shopsDue = (game.shopsDue ?? 0) + 1;
+    biome = /** @type {'normal'|Biome} */ (drawn === "shop" ? "normal" : drawn);
   }
   const tnt = (/** @type {5|6|7} */ size) => TNT_COUNTS[rules.difficulty][size];
   /** 新摆法（rules.layout: 2，layouts.mjs） */
@@ -752,6 +786,154 @@ function nearestFree(/** @type {Game} */ game, /** @type {Card} */ card, /** @ty
   }
 }
 
+// —— 流浪商人（rules.merchant，docs/V3_ITEMS.md §28）——
+
+/** 绿宝石不到这么多个最小单位的局不出流浪商人：价钱取整以后分不开。 */
+export const SHOP_MIN_REWARD = 5;
+/** 这一局出不出流浪商人。 */
+export const shopsOn = (/** @type {Rules} */ rules) => Boolean(rules.merchant) && rules.smallReward >= SHOP_MIN_REWARD;
+/** 四种商人，各四分之一。 */
+export const SHOP_TYPES = /** @type {const} */ (["sell", "buy", "swap", "scratch"]);
+export const SHOP_NAMES = /** @type {const} */ ({ sell: "杂货商", buy: "回收商", swap: "换货商", scratch: "刮刮乐" });
+/** 东西的名字和单位（说给人听的：“镐子 1 次”“火把 2 个”） */
+export const GOOD_NAMES = /** @type {Record<Exclude<Good, 'money'>, string>} */ ({
+  dig: "镐子", torch: "火把", coal: "煤炭", stick: "木棍", spyglass: "望远镜", map: "藏宝图", shield: "盾牌",
+  key: "试炼钥匙", table: "附魔台", flint: "打火石", ender: "末影箱", potion: "急迫药水",
+});
+export const GOOD_UNITS = /** @type {Record<Exclude<Good, 'money'>, string>} */ ({
+  dig: "次", torch: "个", coal: "块", stick: "根", spyglass: "个", map: "张", shield: "面", key: "把", table: "个", flint: "个", ender: "个", potion: "瓶",
+});
+/**
+ * 一个值几份小奖（§28 货单：普通难度下只让一个人多拿一样，4000 局量出来的）。末影箱、急迫药水是象征性的价。
+ */
+export const FAIR = /** @type {Record<Exclude<Good, 'money'>, number>} */ ({
+  dig: 1, torch: 0.25, coal: 0.5, stick: 0.5, spyglass: 0.5, map: 1, shield: 1.2, key: 1.5, table: 4, flint: 5, ender: 0.3, potion: 0.3,
+});
+/** 一份几个：火把一份 2 个，别的 1 个。 */
+const lotOf = (/** @type {Good} */ good) => (good === "torch" ? 2 : 1);
+/** 杂货商的货单和权重：镐子每家都有，另外三样从这里抽。试炼钥匙地图上有宝库能开才上，急迫药水只在挖掘间隔 ≥3 秒的局。 */
+const SELL_GOODS = /** @type {[Exclude<Good, 'money'>, number][]} */ ([
+  ["torch", 3], ["coal", 2], ["stick", 2], ["spyglass", 3], ["map", 3], ["shield", 3], ["key", 2], ["table", 1], ["flint", 1], ["potion", 2],
+]);
+/** 回收商收什么：镐子每家都收，另外三样从这里抽。末影箱只收不卖。 */
+const BUY_GOODS = /** @type {[Exclude<Good, 'money'>, number][]} */ ([
+  ["torch", 3], ["coal", 2], ["stick", 2], ["spyglass", 3], ["map", 3], ["shield", 2], ["key", 2], ["table", 1], ["flint", 1], ["ender", 2], ["potion", 2],
+]);
+/** 价钱三档（值多少的百分之几），每一行各抽一次：稍贵 25%、贵 60%、离谱 15%。卖价最低也高过收价。 */
+const SELL_TIERS = /** @type {const} */ ([[120, 150], [160, 260], [300, 400]]);
+const BUY_TIERS = /** @type {const} */ ([[40, 50], [20, 35], [10, 20]]);
+/** 换货商另外两种换法从这里抽：给什么、几个（范围）、得什么、几个。换到的不超过给出的八成；末影箱例外，它本来不值钱。 */
+const SWAPS = /** @type {[Exclude<Good, 'money'>, number, number, Exclude<Good, 'money'>, number][]} */ ([
+  ["torch", 5, 8, "dig", 1], ["key", 1, 1, "dig", 1], ["shield", 1, 1, "dig", 1], ["dig", 6, 8, "flint", 1], ["dig", 2, 3, "torch", 4],
+  ["spyglass", 3, 4, "shield", 1], ["map", 1, 1, "torch", 2], ["ender", 1, 1, "torch", 2], ["spyglass", 3, 3, "map", 1], ["table", 1, 1, "dig", 3],
+  ["dig", 5, 7, "table", 1], ["map", 2, 3, "shield", 1], ["flint", 1, 1, "dig", 4], ["shield", 2, 2, "key", 1],
+]);
+/** 刮刮卡里是什么（累计上限，0–99）：平均值 1.1 份小奖。 */
+export const SCRATCH_ODDS = /** @type {[Prize, number][]} */ ([
+  ["coal", 30], ["torch", 50], ["spyglass", 62], ["map", 72], ["dig", 84], ["shield", 91], ["table", 95], ["flint", 98], ["cash", 100],
+]);
+/** 刮刮卡刮出东西各几个；cash 是这么多份小奖。 */
+export const SCRATCH_PRIZES = /** @type {Record<Exclude<Prize, 'cash'>, [Exclude<Good, 'money'>, number]>} */ ({
+  coal: ["coal", 1], torch: ["torch", 2], spyglass: ["spyglass", 1], map: ["map", 1], dig: ["dig", 2], shield: ["shield", 1], table: ["table", 1], flint: ["flint", 1],
+});
+export const SCRATCH_CASH = 5;
+
+/** 按权重不放回地抽 count 样。 */
+function drawGoods(/** @type {(low: number, high: number) => number} */ int, /** @type {[Exclude<Good, 'money'>, number][]} */ list, /** @type {number} */ count) {
+  const rest = [...list];
+  /** @type {Exclude<Good, 'money'>[]} */
+  const out = [];
+  while (out.length < count && rest.length > 0) {
+    let roll = int(0, rest.reduce((sum, [, weight]) => sum + weight, 0) - 1);
+    const at = rest.findIndex(([, weight]) => (roll -= weight) < 0);
+    out.push(rest.splice(at, 1)[0][0]);
+  }
+  return out;
+}
+
+/** 一家摊子：哪一种、摆什么、什么价、各几份，都在长出来时按种子定下，之后只有份数变。 */
+function shopOf(/** @type {Game} */ game, /** @type {(low: number, high: number) => number} */ int) {
+  const { rules } = game;
+  const type = SHOP_TYPES[int(0, 3)];
+  const base = rules.smallReward;
+  const tierOf = (/** @type {readonly (readonly [number, number])[]} */ tiers) => {
+    const roll = int(0, 99);
+    return tiers[roll < 25 ? 0 : roll < 85 ? 1 : 2];
+  };
+  /** 一份值几份小奖 */
+  const worth = (/** @type {Exclude<Good, 'money'>} */ good) => FAIR[good] * lotOf(good);
+  if (type === "sell" || type === "buy") {
+    const selling = type === "sell";
+    const slow = (rules.digInterval ?? 1) >= 3;
+    const vault = Object.values(game.cards).some((card) => card.vaults && Object.values(card.vaults).some((left) => left > 0));
+    const list = (selling ? SELL_GOODS : BUY_GOODS).filter(([good]) => (good !== "potion" || slow) && (!selling || good !== "key" || vault));
+    /** @type {TradeRow[]} */
+    const rows = [/** @type {const} */ ("dig"), ...drawGoods(int, list, 3)].map((good) => {
+      const [low, high] = tierOf(selling ? SELL_TIERS : BUY_TIERS);
+      const exact = (worth(good) * base * int(low, high)) / 100;
+      const cheap = worth(good) <= 0.5;
+      const middle = worth(good) <= 1.5;
+      if (selling) {
+        const left = good === "dig" ? int(3, 6) : cheap ? int(2, 5) : middle ? int(2, 3) : 1;
+        return { give: ["money", Math.max(2, Math.round(exact))], get: [good, lotOf(good)], left };
+      }
+      const left = good === "dig" ? int(4, 8) : good === "ender" ? int(2, 3) : cheap ? int(3, 6) : middle ? int(2, 4) : int(1, 2);
+      return { give: [good, lotOf(good)], get: ["money", Math.max(1, Math.floor(exact))], left };
+    });
+    return /** @type {Shop} */ ({ type, rows });
+  }
+  if (type === "swap") {
+    /** @type {typeof SWAPS} */
+    const picked = [int(0, 1) ? ["stick", 2, 2, "coal", 1] : ["coal", 2, 2, "stick", 1]];
+    const rest = [...SWAPS];
+    for (let each = 0; each < 2; each++) picked.push(rest.splice(int(0, rest.length - 1), 1)[0]);
+    /** @type {TradeRow[]} */
+    const rows = picked.map(([give, low, high, get, count]) => ({ give: [give, int(low, high)], get: [get, count], left: int(2, 4) }));
+    return /** @type {Shop} */ ({ type, rows });
+  }
+  const price = Math.max(2, Math.round((base * int(120, 200)) / 100));
+  /** @type {Prize[]} */
+  const tickets = Array.from({ length: int(5, 8) }, () => {
+    const roll = int(0, 99);
+    return SCRATCH_ODDS.find(([, upTo]) => roll < upTo)?.[0] ?? "coal";
+  });
+  return /** @type {Shop} */ ({ type, price, tickets, sold: tickets.map(() => /** @type {0} */ (0)) });
+}
+
+/** 一张流浪商人的卡：5×5，没有能挖的格子（都是固定的装饰），一摆出来就算挖完；摊子上有什么由种子和卡号定（测试也用它）。 */
+export function newShopCard(/** @type {Game} */ game, /** @type {number} */ id, /** @type {number} */ x, /** @type {number} */ y) {
+  const int = randomOf(game.seed, `shop:${id}`);
+  /** @type {Record<string, FixedKind>} */
+  const fixed = {};
+  for (let at = 0; at < 25; at++) fixed[at] = "deco";
+  return /** @type {Card} */ ({
+    id, x, y, size: 5, kind: "shop",
+    composition: /** @type {Composition} */ (Object.fromEntries(KINDS.map((kind) => [kind, 0]))),
+    deck: Array(25).fill("deco"),
+    opened: Array(25).fill(null),
+    finished: true,
+    fixed,
+    torches: [],
+    shop: shopOf(game, int),
+  });
+}
+
+/** 在 (x, y) 摆一个流浪商人的摊子。 */
+function addShop(/** @type {Game} */ game, /** @type {number} */ x, /** @type {number} */ y) {
+  const card = newShopCard(game, game.nextCardId, x, y);
+  card.born = game.seq + 1;
+  game.cards[card.id] = card;
+  game.slots[slotKey(x, y)] = card.id;
+  game.nextCardId += 1;
+  return card;
+}
+
+/** 摊子给大家看的样子：刮刮卡里是什么不出去，只说哪张卖出了。 */
+export function publicShop(/** @type {Shop} */ shop) {
+  if (shop.type === "scratch") return { type: shop.type, price: shop.price, sold: [...shop.sold] };
+  return { type: shop.type, rows: shop.rows.map((row) => ({ give: [...row.give], get: [...row.get], left: row.left })) };
+}
+
 /** 预算还剩多少分：总奖池减去大家手里的分（领了的、没领的、末影箱里的都算）。 */
 export function budgetLeft(/** @type {Game} */ game) {
   return Math.max(0, game.pool - game.used);
@@ -772,7 +954,7 @@ export function newPlayer(/** @type {Game} */ game, /** @type {number} */ uid, /
 }
 
 /** @returns {Bag} */
-const emptyBag = () => ({ torch: 0, map: 0, potion: 0, ender: 0, table: 0, key: 0, pick: { h: 0, v: 0, x: 0 } });
+const emptyBag = () => ({ torch: 0, map: 0, potion: 0, ender: 0, table: 0, key: 0, flint: 0, pick: { h: 0, v: 0, x: 0 } });
 
 /** 手里的道具（新局；这一版以前在本机开的局的人第一次用时补上）。 */
 function bagOf(/** @type {Player} */ player) {
@@ -789,11 +971,11 @@ export const totalOf = (/** @type {Player} */ player) => player.points + (player
 export const picksOf = (/** @type {Player} */ player) =>
   player.items ? player.items.pick.h + player.items.pick.v + player.items.pick.x : 0;
 /**
- * 还有没有能挖的：镐子的机会、附魔镐，或者手里的附魔台（换得到附魔镐）。都没有了才说机会用完、
- * 才自动领取。
+ * 还有没有能挖的：镐子的机会、附魔镐，或者手里的附魔台（换得到附魔镐）、打火石（点中 TNT 能炸开一片）。
+ * 都没有了才说机会用完、才自动领取。
  */
 export const canDig = (/** @type {Player} */ player) =>
-  player.chances > 0 || picksOf(player) > 0 || (player.items?.table ?? 0) > 0;
+  player.chances > 0 || picksOf(player) > 0 || (player.items?.table ?? 0) > 0 || (player.items?.flint ?? 0) > 0;
 
 function addShield(/** @type {Player} */ player) {
   if (player.shields !== undefined) player.shields += 1;
@@ -858,6 +1040,7 @@ function cellRefused(/** @type {Card|undefined} */ card, /** @type {number} */ i
   if (!card) return "没有这张卡";
   if (!Number.isSafeInteger(index) || index < 0 || index >= card.deck.length) return "没有这一格";
   if (card.closed) return "监守者醒了，这张卡已经关闭，不能再挖";
+  if (card.shop) return "这是流浪商人的摊子，没有能挖的格子";
   if (card.finished) return "这张卡已经挖完了";
   return null;
 }
@@ -904,7 +1087,11 @@ export function dig(
   if (blocked) return { ok: false, message: blocked };
   // 只剩附魔镐（新局）
   if (player.chances <= 0)
-    return { ok: false, message: picksOf(player) > 0 ? "镐子用完了，可以用附魔镐接着挖" : "镐子用完了，打开附魔台换一把附魔镐接着挖" };
+    return {
+      ok: false,
+      message: picksOf(player) > 0 ? "镐子用完了，可以用附魔镐接着挖"
+        : (player.items?.table ?? 0) > 0 ? "镐子用完了，打开附魔台换一把附魔镐接着挖" : "镐子用完了，可以用打火石点 TNT",
+    };
   const card = game.cards[cardId];
   const refused = cellRefused(card, index);
   if (refused) return { ok: false, message: refused };
@@ -925,11 +1112,12 @@ export function dig(
 }
 
 /**
- * 挖开一格：牌面、统计、奖励和扣分、长卡、道具、岩浆、监守者、动态。镐子和附魔镐的每一格
- * 都走这里；机会、间隔、中毒在外面算（一次动作只算一次）。
+ * 挖开一格：牌面、统计、奖励和扣分、长卡、道具、岩浆、监守者、动态。镐子、附魔镐和打火石炸开的每一格
+ * 都走这里；机会、间隔、中毒在外面算（一次动作只算一次）。blast：打火石炸开的，TNT、末影水晶、刷怪笼、
+ * 蜘蛛网被炸掉，不伤人（docs/V3_ITEMS.md §28）。
  * @returns {CellOut}
  */
-function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Card} */ card, /** @type {number} */ index, /** @type {number} */ now) {
+function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Card} */ card, /** @type {number} */ index, /** @type {number} */ now, blast = false) {
   const { rules } = game;
   const cardId = card.id;
   const kind = card.deck[index];
@@ -978,7 +1166,10 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       publicText = `双铁镐让镐子多了 ${rules.totemBonus} 次`;
       break;
     case "tnt":
-      if (shieldsOf(player) > 0) {
+      if (blast) {
+        text = "TNT 被引爆，接着炸开";
+        publicText = "TNT 被引爆了";
+      } else if (shieldsOf(player) > 0) {
         useShield(player);
         blockedTnt = true;
         text = rules.items ? `盾牌挡住了 TNT，用掉一面，还有 ${shieldsOf(player)} 面` : "盾牌挡住了 TNT，盾牌已消耗";
@@ -990,7 +1181,10 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       break;
     case "crystal":
       // 末影水晶（末地宝藏卡里）：像 TNT，扣双倍比例，最多扣光；盾牌一样能挡
-      if (shieldsOf(player) > 0) {
+      if (blast) {
+        text = "末影水晶被炸掉了";
+        publicText = "炸掉了末影水晶";
+      } else if (shieldsOf(player) > 0) {
         useShield(player);
         blockedTnt = true;
         text = rules.items ? `盾牌挡住了末影水晶的爆炸，用掉一面，还有 ${shieldsOf(player)} 面` : "盾牌挡住了末影水晶的爆炸，盾牌已消耗";
@@ -1006,7 +1200,8 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       text = "末影珍珠！旁边长出了一张新卡";
       publicText = "末影珍珠长出了一张新卡";
       if (rules.loot && bag) {
-        loot = rollLoot(game, `loot:${cardId}:${index}`, (rules.digInterval ?? 1) >= 3 ? PEARL_LOOT_SLOW : PEARL_LOOT);
+        const slow = (rules.digInterval ?? 1) >= 3;
+        loot = rollLoot(game, `loot:${cardId}:${index}`, rules.merchant ? (slow ? PEARL_LOOT_SLOW_FLINT : PEARL_LOOT_FLINT) : slow ? PEARL_LOOT_SLOW : PEARL_LOOT);
         giveLoot(player, bag, loot);
         text += `，还捡到了${LOOT_WORDS[loot]}`;
         publicText += `，还捡到了${LOOT_WORDS[loot]}`;
@@ -1126,11 +1321,21 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       publicText = "挖到了远古残骸";
       break;
     case "cobweb":
+      if (blast) {
+        text = "蜘蛛网被烧掉了";
+        publicText = "烧掉了蜘蛛网";
+        break;
+      }
       player.slow = cobwebMs(rules);
       text = `蜘蛛网！下一次挖要多等 ${cobwebMs(rules) / 1000} 秒`;
       publicText = "被蜘蛛网缠住了";
       break;
     case "spawner":
+      if (blast) {
+        text = "刷怪笼被炸掉了";
+        publicText = "炸掉了刷怪笼";
+        break;
+      }
       player.poison = POISON_TIMES;
       text = `刷怪笼！你中毒了：之后 ${POISON_TIMES} 次挖掘，每次扣手上的 ${POISON_PERCENT}%，盾牌挡不住`;
       publicText = "挖开了刷怪笼，中毒了";
@@ -1139,7 +1344,7 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       const int = randomOf(game.seed, `minecart:${cardId}:${index}`);
       const roll = int(0, 99);
       publicText = "打开了箱子矿车";
-      const got = (rules.loot ? MINECART_LOOT : MINECART_OLD).find(([, upTo]) => roll < upTo)?.[0] ?? "small";
+      const got = (rules.merchant ? MINECART_LOOT_FLINT : rules.loot ? MINECART_LOOT : MINECART_OLD).find(([, upTo]) => roll < upTo)?.[0] ?? "small";
       if (got === "small") {
         const count = int(2, 4);
         wanted = rules.smallReward * count;
@@ -1160,12 +1365,17 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
   if (wanted > 0) {
     text = `${label}，奖励 +${formatPoints(amount, game.rules.step)}${amount < wanted ? "（奖池只剩这么多）"
       : appleCapped ? `（附魔金苹果一次最多加 ${formatPoints(appleCapped, game.rules.step)}）` : ""}`;
+  } else if (blast && DEFUSED.has(kind)) {
+    // 打火石炸掉的，上面已经写好
   } else if (kind === "tnt" && !blockedTnt) {
     text = `TNT！奖励 -${formatPoints(-amount, game.rules.step)}（${rules.tntPercent}%）`;
   } else if (kind === "crystal" && !blockedTnt) {
     text = `末影水晶爆炸！奖励 -${formatPoints(-amount, game.rules.step)}（双倍，${crystalPercent(rules)}%）`;
   }
-  player.trail?.push({ k: kind, a: amount, p: totalOf(player), ...(blockedTnt ? { b: /** @type {1} */ (1) } : {}) });
+  player.trail?.push({
+    k: kind, a: amount, p: totalOf(player), ...(blockedTnt ? { b: /** @type {1} */ (1) } : {}),
+    ...(blast && DEFUSED.has(kind) ? { f: /** @type {1} */ (1) } : {}),
+  });
 
   /** @type {CellOut['burned']} */
   const burned = [];
@@ -1210,6 +1420,14 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
     text += `${text ? "。" : ""}矿洞里没有末影珍珠了，旁边长出一张新卡`;
     publicText += "；矿洞里没有末影珍珠了，旁边长出一张新卡";
   }
+  // 流浪商人（§28）：抽中的摊子在下一次没长新卡的挖掘时摆在这张卡旁边
+  if (!grown && !game.over && budgetLeft(game) > 0 && (game.shopsDue ?? 0) > 0) {
+    const place = placeFor(game, card, index);
+    grown = addShop(game, place.x, place.y);
+    game.shopsDue = (game.shopsDue ?? 0) - 1;
+    text += `${text ? "。" : ""}流浪商人来了，在旁边摆了个摊子`;
+    publicText += "；流浪商人来了，在旁边摆了个摊子";
+  }
   if (budgetLeft(game) === 0) game.over = true;
 
   /** @type {Result} */
@@ -1225,6 +1443,9 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
   return { result, feed, newCard: grown, burned };
 }
 
+/** 打火石炸掉、不伤人的几种。 */
+const DEFUSED = /** @type {ReadonlySet<Kind>} */ (new Set(["tnt", "crystal", "spawner", "cobweb"]));
+
 /** 按种子从累计上限表里抽一样（0–99）。 */
 function rollLoot(/** @type {Game} */ game, /** @type {string} */ key, /** @type {ReadonlyArray<readonly [Loot, number]>} */ odds) {
   const roll = randomOf(game.seed, key)(0, 99);
@@ -1234,7 +1455,7 @@ function rollLoot(/** @type {Game} */ game, /** @type {string} */ key, /** @type
 /** 道具收进手里（望远镜在新局里单独记）。 */
 function giveLoot(/** @type {Player} */ player, /** @type {Bag} */ bag, /** @type {Loot} */ loot) {
   if (loot === "spyglass") player.spyglasses = (player.spyglasses ?? 0) + 1;
-  else bag[loot] += 1;
+  else bag[loot] = (bag[loot] ?? 0) + 1;
 }
 
 /**
@@ -1421,6 +1642,15 @@ export function useItem(
   if (!game.rules.items) return { ok: false, message: "这一局没有道具栏" };
   if (item.startsWith("pick-") && SHAPES.includes(/** @type {Shape} */ (item.slice(5))))
     return usePick(game, player, { shape: /** @type {Shape} */ (item.slice(5)), cardId, index, now });
+  if (item === "flint") return useFlint(game, player, { cardId, index, now });
+  if (item === "trade" || item === "scratch") {
+    if (!game.rules.merchant) return { ok: false, message: "这一局没有流浪商人" };
+    const stopped = tradeBlocked(game, player, now);
+    if (stopped) return { ok: false, message: stopped };
+    const done = item === "trade" ? tradeRow(game, player, game.cards[cardId], index) : scratchTicket(game, player, game.cards[cardId], index);
+    if (done.ok) player.activeAt = now;
+    return done;
+  }
   if (!["spyglass", "torch", "table", "ender", "potion", "map", "key"].includes(item)) return { ok: false, message: "没有这种道具" };
   const blocked = digBlocked(game, player, now, { cooling: false });
   if (blocked) return { ok: false, message: blocked };
@@ -1598,6 +1828,225 @@ function itemEffect(
   return { ok: false, message: "没有这种道具" };
 }
 
+/**
+ * 打火石（rules.merchant，docs/V3_ITEMS.md §28）：对着一格没挖开的格子用。那一格是 TNT 就炸开它周围的 3×3，每格照常算、
+ * 都归他，TNT、末影水晶、刷怪笼、蜘蛛网被炸掉不伤人；炸到的 TNT 接着炸自己的 3×3，一波一波接下去（result.wave 是第几个
+ * TNT 炸的），只在这一张卡里。不是 TNT 就用掉，那一格不挖开。和附魔镐一样不花镐子的机会、要等挖掘间隔、中毒只扣一次；
+ * 炸到中间监守者醒了、奖池分完就停下。
+ * @returns {{ ok: false, message: string }
+ *   | { ok: true, miss: true, cardId: number, index: number, text: string, budget?: true, claimNow: boolean }
+ *   | { ok: true, cells: (CellOut & { left: number, over: boolean, stats: Game['stats'] })[], skipped: number, blasts: number, text: string, claimNow: boolean }}
+ */
+export function useFlint(
+  /** @type {Game} */ game,
+  /** @type {Player} */ player,
+  /** @type {{ cardId: number, index: number, now: number }} */ { cardId, index, now },
+) {
+  if (!game.rules.merchant) return { ok: false, message: "这一局没有打火石" };
+  const blocked = digBlocked(game, player, now);
+  if (blocked) return { ok: false, message: blocked };
+  const bag = bagOf(player);
+  if ((bag.flint ?? 0) <= 0) return { ok: false, message: "你手里没有打火石" };
+  const card = game.cards[cardId];
+  const refused = cellRefused(card, index);
+  if (refused) return { ok: false, message: refused };
+  if (card.fixed?.[index] !== undefined || card.opened[index] !== null) return { ok: false, message: "打火石要点没挖开的格子，换一格" };
+
+  bag.flint = (bag.flint ?? 0) - 1;
+  const poisoned = startAction(game, player, now);
+  const left = `还有 ${bag.flint} 个`;
+  if (card.deck[index] !== "tnt") {
+    const text = `没点着：这一格不是 TNT，打火石用掉了，${left}${poisoned !== null ? noteText(player, poisoned, game.rules.step) : ""}`;
+    return {
+      ok: true, miss: true, cardId, index, text, ...(poisoned !== null ? { budget: /** @type {const} */ (true) } : {}),
+      claimNow: !canDig(player) && totalOf(player) > 0,
+    };
+  }
+  /** @type {(CellOut & { left: number, over: boolean, stats: Game['stats'] })[]} */
+  const cells = [];
+  /** 等着炸的 TNT：哪一格、第几个 */
+  const queue = [index];
+  const queued = new Set(queue);
+  let blasts = 0;
+  let stopped = false;
+  while (queue.length > 0 && !stopped) {
+    const center = /** @type {number} */ (queue.shift());
+    blasts += 1;
+    // 先是这颗 TNT 自己（第一颗；后面的已经被上一波炸开了），再是它周围的，从上到下、从左到右
+    for (const at of [center, ...torchCells(card, center).filter((each) => each !== center)]) {
+      if (card.closed || game.over) {
+        stopped = true;
+        break;
+      }
+      if (card.opened[at] !== null || card.fixed?.[at] !== undefined) continue;
+      const kind = card.deck[at];
+      const out = digCell(game, player, card, at, now, true);
+      out.result.wave = blasts;
+      if (at === index) {
+        out.result.text = "打火石点着了 TNT";
+        out.feed.text = "用打火石点着了 TNT";
+      }
+      cells.push({ ...out, left: game.pool - game.used, over: game.over, stats: { ...game.stats } });
+      if (kind === "tnt" && !queued.has(at)) {
+        queued.add(at);
+        queue.push(at);
+      }
+    }
+  }
+  if (poisoned !== null) {
+    cells[0].result.poison = poisoned;
+    cells[0].result.text += noteText(player, poisoned, game.rules.step);
+  }
+  const sum = cells.reduce((total, cell) => total + cell.result.amount, 0);
+  const text = `打火石点着了 TNT：${blasts > 1 ? `连着炸了 ${blasts} 个 TNT，` : ""}炸开 ${cells.length} 格${
+    sum > 0 ? `，奖励一共 +${formatPoints(sum, game.rules.step)}` : sum < 0 ? `，奖励一共 -${formatPoints(-sum, game.rules.step)}` : ""}；${left}`;
+  return { ok: true, cells, skipped: 0, blasts, text, claimNow: (!canDig(player) || game.over) && totalOf(player) > 0 };
+}
+
+/**
+ * 现在能不能和流浪商人交易；能时 null。手里没有能挖的也能交易（网页在能挖的都用完、手里有钱时会自动领取，领取以后就不能了）。
+ */
+export function tradeBlocked(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {number} */ now) {
+  if (player.status === "claimed") return "你已经领取了，不能再交易";
+  if (game.over) return "奖池已经分完，游戏结束了";
+  if (game.deadlineAt !== null && now >= game.deadlineAt - WRAP_UP_MS) return "快截止了，已经停止交易";
+  return null;
+}
+
+/** “镐子 1 次”“火把 2 个”；钱按最小单位写。 */
+export function goodWords(/** @type {[Good, number]} */ [good, count], /** @type {string|undefined} */ step = undefined) {
+  return good === "money" ? formatPoints(count, step) : `${GOOD_NAMES[good]} ${count} ${GOOD_UNITS[good]}`;
+}
+
+/** 手里有几个（钱是待领取的）。 */
+function goodCount(/** @type {Player} */ player, /** @type {Good} */ good) {
+  switch (good) {
+    case "money": return player.points;
+    case "dig": return player.chances;
+    case "coal": case "stick": return player[good] ?? 0;
+    case "spyglass": return player.spyglasses ?? 0;
+    case "shield": return shieldsOf(player);
+    default: return bagOf(player)[good] ?? 0;
+  }
+}
+
+/** 手里的东西加几个（负的是拿走）；煤炭和木棍凑齐了照常做成火把，返回做成了几个。钱不走这里。 */
+function addGood(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Exclude<Good, 'money'>} */ good, /** @type {number} */ count) {
+  const bag = bagOf(player);
+  switch (good) {
+    case "dig": player.chances += count; break;
+    case "coal": case "stick": player[good] = (player[good] ?? 0) + count; break;
+    case "spyglass": player.spyglasses = (player.spyglasses ?? 0) + count; break;
+    case "shield":
+      player.shields = shieldsOf(player) + count;
+      player.shield = player.shields > 0;
+      break;
+    default: bag[good] = (bag[good] ?? 0) + count;
+  }
+  let made = 0;
+  while ((player.coal ?? 0) >= 1 && (player.stick ?? 0) >= 1) {
+    player.coal = (player.coal ?? 0) - 1;
+    player.stick = (player.stick ?? 0) - 1;
+    bag.torch += craftedTorches(game.rules);
+    made += craftedTorches(game.rules);
+  }
+  return made;
+}
+
+/** 这一行卖完了怎么说。 */
+const SOLD_OUT = /** @type {const} */ ({ sell: "这一样卖完了", buy: "这一样他收够了", swap: "这一种换完了" });
+
+/**
+ * 在摊子的一行上成交一次（杂货商、回收商、换货商）。钱都走奖池：花掉的回奖池，收到的从奖池出。
+ * @returns {{ ok: false, message: string } | { ok: true, text: string, card: Card, budget: true, trade: { give: [Good, number], get: [Good, number], left: number, made?: number } }}
+ */
+function tradeRow(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Card|undefined} */ card, /** @type {number} */ index) {
+  const shop = card?.shop;
+  if (!card || !shop) return { ok: false, message: "这里没有流浪商人" };
+  if (shop.type === "scratch") return { ok: false, message: "刮刮乐只卖刮刮卡" };
+  const row = shop.rows[index];
+  if (!row) return { ok: false, message: "摊子上没有这一行" };
+  if (row.left <= 0) return { ok: false, message: SOLD_OUT[shop.type] };
+  const { step } = game.rules;
+  const [give, giving] = row.give;
+  const [get, getting] = row.get;
+  const have = goodCount(player, give);
+  if (have < giving)
+    return {
+      ok: false,
+      message: give === "money" ? `待领取的不够，还差 ${formatPoints(giving - have, step)}`
+        : `你的${GOOD_NAMES[give]}不够，要 ${giving} ${GOOD_UNITS[give]}`,
+    };
+  if (get === "shield" && shieldsOf(player) + getting > shieldCap(game.rules)) return { ok: false, message: "盾牌带满了，买不了" };
+  if (get === "money" && budgetLeft(game) < getting) return { ok: false, message: "奖池剩下的不够付这一笔了" };
+
+  if (give === "money") {
+    player.points -= giving;
+    game.used -= giving;
+  } else addGood(game, player, give, -giving);
+  let made = 0;
+  if (get === "money") {
+    player.points += getting;
+    game.used += getting;
+  } else made = addGood(game, player, get, getting);
+  row.left -= 1;
+  if (give === "money" || get === "money")
+    player.trail?.push({ k: "trade", a: get === "money" ? getting : -giving, p: totalOf(player) });
+  if (budgetLeft(game) === 0) game.over = true;
+  const text = (shop.type === "sell" ? `买到${goodWords(row.get, step)}，花了 ${goodWords(row.give, step)}`
+    : shop.type === "buy" ? `卖掉${goodWords(row.give, step)}，得到 ${goodWords(row.get, step)}`
+    : `用${goodWords(row.give, step)}换到${goodWords(row.get, step)}`)
+    + (made > 0 ? `，煤炭和木棍做成了${torchesWords(made)}` : "");
+  return { ok: true, text, card, budget: true, trade: { give: [...row.give], get: [...row.get], left: row.left, ...(made > 0 ? { made } : {}) } };
+}
+
+/**
+ * 买一张刮刮卡（刮刮乐）：里面是什么长出来时就定了，买下就到手，网页上再刮开看。盾牌带满了刮到盾牌，照旧转成一份小奖。
+ * @returns {{ ok: false, message: string } | { ok: true, text: string, card: Card, budget: true, prize: { kind: Prize, good?: Good, count: number, amount?: number, made?: number, full?: true } }}
+ */
+function scratchTicket(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Card|undefined} */ card, /** @type {number} */ index) {
+  const shop = card?.shop;
+  if (!card || !shop || shop.type !== "scratch") return { ok: false, message: "这里没有刮刮卡" };
+  if (!Number.isSafeInteger(index) || index < 0 || index >= shop.tickets.length) return { ok: false, message: "没有这张刮刮卡" };
+  if (shop.sold[index]) return { ok: false, message: "这张已经卖出了，换一张" };
+  const { rules } = game;
+  if (player.points < shop.price) return { ok: false, message: `待领取的不够，还差 ${formatPoints(shop.price - player.points, rules.step)}` };
+
+  player.points -= shop.price;
+  game.used -= shop.price;
+  shop.sold[index] = 1;
+  const kind = shop.tickets[index];
+  let wanted = 0;
+  let made = 0;
+  let full = false;
+  /** @type {[Exclude<Good, 'money'>, number]|null} */
+  let got = null;
+  if (kind === "cash") wanted = rules.smallReward * SCRATCH_CASH;
+  else if (kind === "shield" && shieldsOf(player) >= shieldCap(rules)) {
+    wanted = rules.smallReward;
+    full = true;
+  } else {
+    got = SCRATCH_PRIZES[kind];
+    made = addGood(game, player, got[0], got[1]);
+  }
+  const amount = Math.min(wanted, budgetLeft(game));
+  player.points += amount;
+  game.used += amount;
+  player.trail?.push({ k: "trade", a: amount - shop.price, p: totalOf(player) });
+  if (budgetLeft(game) === 0) game.over = true;
+  const short = amount < wanted ? "（奖池只剩这么多）" : "";
+  const text = `刮出了${kind === "cash" ? ` ${SCRATCH_CASH} 份小奖，奖励 +${formatPoints(amount, rules.step)}${short}`
+    : full ? `盾牌，盾牌带满了，转成一份小奖，奖励 +${formatPoints(amount, rules.step)}${short}`
+    : goodWords(/** @type {[Good, number]} */ (got), rules.step)}${made > 0 ? `，煤炭和木棍做成了${torchesWords(made)}` : ""}`;
+  return {
+    ok: true, text, card, budget: true,
+    prize: {
+      kind, count: got ? got[1] : kind === "cash" ? SCRATCH_CASH : 1, ...(got ? { good: got[0] } : {}),
+      ...(amount > 0 ? { amount } : {}), ...(made > 0 ? { made } : {}), ...(full ? { full: /** @type {const} */ (true) } : {}),
+    },
+  };
+}
+
 /** 苦力怕几秒来（0 是这一局不开）；本机在这一版以前开的有道具栏的局按默认。 */
 export const creeperSeconds = (/** @type {Rules} */ rules) => (rules.items ? rules.creeper ?? CREEPER_DEFAULT : 0);
 
@@ -1705,7 +2154,7 @@ export function summaryOf(/** @type {Game} */ game, /** @type {Player} */ player
       ...(player.chest !== undefined ? { chest: player.chest } : {}),
       trail,
       best: steps.reduce((most, step) => Math.max(most, step.a), 0),
-      tnt: steps.filter((step) => (step.k === "tnt" || step.k === "crystal") && !step.b).length,
+      tnt: steps.filter((step) => (step.k === "tnt" || step.k === "crystal") && !step.b && !step.f).length,
       blocked: steps.filter((step) => step.b).length,
       lost: steps.reduce((sum, step) => sum + (step.a < 0 ? -step.a : 0), 0),
     },
@@ -1747,6 +2196,7 @@ export function publicCard(/** @type {Card} */ card, /** @type {Pick<Rules, 'hin
     ...(card.torches ? { torches: publicTorches(card) } : {}),
     ...publicNoise(card),
     ...(card.fromEye ? { fromEye: true } : {}),
+    ...(card.shop ? { shop: publicShop(card.shop) } : {}),
   };
 }
 
@@ -1800,7 +2250,7 @@ export function privatePlayer(/** @type {Player} */ player, /** @type {Game|null
 function itemsView(/** @type {Player} */ player, /** @type {Game|null} */ game, /** @type {number} */ now, /** @type {number} */ coolingMs) {
   const bag = player.items ?? emptyBag();
   return {
-    items: { torch: bag.torch, map: bag.map, potion: bag.potion, ender: bag.ender, table: bag.table, key: bag.key, pick: { ...bag.pick } },
+    items: { torch: bag.torch, map: bag.map, potion: bag.potion, ender: bag.ender, table: bag.table, key: bag.key, flint: bag.flint ?? 0, pick: { ...bag.pick } },
     coal: player.coal ?? 0,
     stick: player.stick ?? 0,
     poison: player.poison ?? 0,

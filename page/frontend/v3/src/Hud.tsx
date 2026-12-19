@@ -2,6 +2,7 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { memo, useEffect, useRef, useState } from 'react'
 import { ItemIcon } from '../../src/ItemIcon'
+import { TraderFace } from './Faces'
 import { mutedAtom, play, setMuted } from './sound'
 import { blockedAtom, chestNoteAtom, claim, claimingAtom, creeperShownAtom, digIntervalAtom, heldAtom, focusRequestAtom, gameAtom, hongbaoAtom, jpTargetAtom, itemsVersionAtom, meAtom, openDirector, readyAtAtom, settledAtom, slowUntilAtom, summaryOpenAtom, totalOf } from './state'
 import { madeWords, outOfPicks } from './items'
@@ -277,7 +278,9 @@ export function Rules({ onClose, onPractice }: { onClose: () => void; onPractice
           {rules.creeper !== 0 ? <><dt><ItemIcon kind="spawner" size={18} /> 苦力怕</dt><dd>有待领取的奖励、开着网页却 {rules.creeper ?? 60} 秒没挖也没用道具，苦力怕会来，10 秒内不挖就炸掉待领取的 20%{(rules.items ?? 0) >= 2 ? `（至少 ${money(1)}）。关了网页、离开 5 分钟以上又没领取的，苦力怕每分钟来一次，直到炸完` : ''}</dd></> : null}</>
           : <><dt><ItemIcon kind="shield" size={18} /> 盾牌</dt><dd>挡下一次 TNT；已经有了就转成一份小奖</dd>
             <dt><ItemIcon kind="spyglass" size={18} /> 望远镜</dt><dd>看到这张卡上一个没开的格子，只有你看得见</dd></>}
-        <dt><ItemIcon kind="pearl" size={18} /> 末影珍珠</dt><dd>旁边长出一张新卡{(rules.special ?? 0) >= 2 ? '：普通的卡、废弃矿井或试炼密室' : ''}{rules.loot ? `。挖到的人还捡到一样道具：望远镜、藏宝图、试炼钥匙或附魔台${(rules.digInterval ?? 1) >= 3 ? '，也可能是急迫药水' : ''}` : ''}</dd>
+        <dt><ItemIcon kind="pearl" size={18} /> 末影珍珠</dt><dd>旁边长出一张新卡{(rules.special ?? 0) >= 2 ? '：普通的卡、废弃矿井或试炼密室' : ''}{rules.loot ? `。挖到的人还捡到一样道具：${rules.merchant ? '望远镜、藏宝图、试炼钥匙、附魔台或打火石' : '望远镜、藏宝图、试炼钥匙或附魔台'}${(rules.digInterval ?? 1) >= 3 ? '，也可能是急迫药水' : ''}` : ''}</dd>
+        {rules.merchant ? <><dt><ItemIcon kind="flint" size={18} /> 打火石</dt><dd>点一格没挖开的格子：是 TNT 就炸开它周围的 9 格，都归你，TNT 不扣；炸到的 TNT 接着炸。不是 TNT，打火石就用掉了。挖到末影珍珠、箱子矿车里可能有</dd>
+          <dt><TraderFace size={18} /> 流浪商人</dt><dd>有人挖到末影珍珠以后，他偶尔会来，在旁边摆一个摊子：杂货商卖东西，回收商收东西，换货商拿东西换东西，刮刮乐卖刮刮卡。价钱和份数每个摊子不一样，卖完为止；花掉的回到奖池，卖东西得到的从奖池里出。领取以后不能再交易</dd></> : null}
         {rules.eyeEvery ? <><dt><ItemIcon kind="eye" size={18} /> 末影之眼</dt><dd>每 {rules.eyeEvery} 张卡有一颗，那张卡发紫光；挖到它，远处开出{(rules.special ?? 0) >= 2 ? `一个特殊区块：末地宝藏（一半的机会）、深暗之域或下界。画面边上的 JP 指着离你最近的那个${rules.loot ? '。挖到的人还捡到附魔台或末影箱' : ''}` : `末地宝藏（3×3${rules.endMix === 2 ? '，每张随机：钻石 3–5 颗、双铁镐 1–2 把、附魔金苹果 0–1 个，其余是绿宝石' : ''}），没领奖的人都能挖`}</dd>
           <dt><ItemIcon kind="crystal" size={18} /> 末影水晶</dt><dd>藏在末地宝藏里，一张{rules.endMix === 2 ? '一到两颗' : '一颗'}；踩中扣掉还没领的奖励的 {crystalPercent(rules)}%（TNT 的两倍，盾牌能挡）</dd></> : null}
       </dl> : null}

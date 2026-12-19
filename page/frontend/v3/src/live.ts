@@ -3,12 +3,12 @@
 // 开格子只增不减，所以格子不管先后、不管序号接不接得上，先放上去（看得见），放过的不再放；
 // 序号、动态、奖池、统计按序号一条条接，接不上的留在 ahead 里，等推送晚到的那条或者
 // 找游戏站按序号补（GET /since）。手上的整局从不往回退：比手上旧的整局不要。
-import type { FeedItem, Kind, Live, LiveStep, PublicCard, PublicGame } from './types'
+import type { FeedItem, Kind, Live, LiveStep, PublicCard, PublicGame, PublicShop } from './types'
 
 export interface Merge {
   game: PublicGame
-  /** 这次新放上去的格子（别人挖的闪一下） */
-  opened: { cardId: number; index: number; uid: number }[]
+  /** 这次新放上去的格子（别人挖的闪一下）；wave：打火石炸开的，第几个 TNT 炸的（一波一波放） */
+  opened: { cardId: number; index: number; uid: number; wave?: number }[]
   /** 这次长出来的卡（一批里有几张时是最后一张）、挖出它的那一格和谁挖的 */
   grown: { cardId: number; from: { cardId: number; index: number }; uid: number } | null
 }
@@ -41,7 +41,7 @@ export function finishedOf(card: Pick<PublicCard, 'fixed' | 'closed'>, cells: Pu
 
 /** 火把、宝库、噪音、关没关：整局里这些变了也要换成新的那一份（card 推送没有序号，漏了只能靠整局补）。 */
 function sameExtras(a: PublicCard, b: PublicCard) {
-  const extras = (card: PublicCard) => JSON.stringify([card.torches ?? null, card.vaults ?? null, card.noise ?? null, card.noiseAt ?? null, !!card.closed, card.wokeBy ?? null])
+  const extras = (card: PublicCard) => JSON.stringify([card.torches ?? null, card.vaults ?? null, card.noise ?? null, card.noiseAt ?? null, !!card.closed, card.wokeBy ?? null, card.shop ?? null])
   return extras(a) === extras(b)
 }
 
@@ -123,7 +123,7 @@ export function mergeLive(game: PublicGame, ahead: Map<number, LiveStep>, messag
       if (!cells[index]) {
         cells[index] = step.cell
         take(step.cell.kind)
-        opened.push({ cardId, index, uid })
+        opened.push({ cardId, index, uid, ...(step.wave ? { wave: step.wave } : {}) })
       }
       // 岩浆吞掉的格子：翻开给大家看一下
       for (const burned of step.burned ?? []) if (!cells[burned.index]) {
@@ -210,14 +210,27 @@ export function unionCard(before: PublicCard, card: PublicCard): PublicCard {
     const key = kind as keyof typeof left
     if (count !== undefined && (left[key] === undefined || count < (left[key] as number))) left[key] = count
   }
-  const next = { ...card, cells, ...(left ? { left } : {}), ...newerNoise(before, card), closed: before.closed || card.closed, ...(card.wokeBy ?? before.wokeBy ? { wokeBy: card.wokeBy ?? before.wokeBy } : {}) }
+  const shop = card.shop && before.shop ? laterShop(before.shop, card.shop) : card.shop
+  const next = { ...card, cells, ...(left ? { left } : {}), ...(shop ? { shop } : {}), ...newerNoise(before, card), closed: before.closed || card.closed, ...(card.wokeBy ?? before.wokeBy ? { wokeBy: card.wokeBy ?? before.wokeBy } : {}) }
   return { ...next, finished: card.finished || finishedOf(next, cells) }
+}
+
+/**
+ * 两份同一个摊子取后来的：摊子上的份数只减不增、刮刮卡卖出了不会回来，所以每一行取少的、每一张取卖出了的
+ * （card 推送没有序号，自己成交的回答可能比别人早一笔的推送先到）。
+ */
+export function laterShop(before: PublicShop, after: PublicShop): PublicShop {
+  if (before.type === 'scratch' || after.type === 'scratch') {
+    if (before.type !== 'scratch' || after.type !== 'scratch') return after
+    return { ...after, sold: after.sold.map((sold, index) => (sold || before.sold[index] ? 1 : 0)) }
+  }
+  return { ...after, rows: after.rows.map((row, index) => ({ ...row, left: Math.min(row.left, before.rows[index]?.left ?? row.left) })) }
 }
 
 /** 一张卡现在的样子（没挖成时游戏站给的）：开的格子合起来，火把、宝库用这一份。 */
 export function mergeCard(game: PublicGame, card: PublicCard): Merge {
   const before = game.cards.find(item => item.id === card.id)
-  if (before && openedCount(before) >= openedCount(card) && !card.torches && !card.vaults && card.noise === undefined) return { game, opened: [], grown: null }
+  if (before && openedCount(before) >= openedCount(card) && !card.torches && !card.vaults && card.noise === undefined && !card.shop) return { game, opened: [], grown: null }
   const merged = before ? unionCard(before, card) : card
   const cards = before ? game.cards.map(item => (item.id === card.id ? merged : item)) : [...game.cards, card]
   const opened = merged.cells.flatMap((cell, index) => (cell && !before?.cells[index] ? [{ cardId: card.id, index, uid: cell.uid }] : []))

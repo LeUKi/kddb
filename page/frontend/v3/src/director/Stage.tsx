@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react'
 import { CARD_BORDER, CARD_PX, GAP, PAD, SLOT_PX } from '../camera'
 import { cellRect, drawCard, ICONS, image, whenImages } from '../thumb'
+import { stallName } from '../shop'
 import { BIOME_NAMES } from '../types'
 import type { PublicCard } from '../types'
 import { boomed, cardsBuilder, textOf } from './data'
@@ -282,7 +283,7 @@ class Engine {
         context.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
         context.fillStyle = '#9aa8b4'
         context.textBaseline = 'bottom'
-        context.fillText(`第 ${card.id} 张${card.kind ? ` · ${BIOME_NAMES[card.kind]}` : ''}${card.closed ? ' · 监守者醒了，关了' : ''}`, left, top - 4)
+        context.fillText(`第 ${card.id} 张${card.shop ? ` · ${stallName(card.shop)}` : card.kind && card.kind !== 'shop' ? ` · ${BIOME_NAMES[card.kind]}` : ''}${card.closed ? ' · 监守者醒了，关了' : ''}`, left, top - 4)
       }
       const inset = (PAD + CARD_BORDER) * scale
       // 离近了在插着火把的地方画火把（光点 drawCard 已经画了）：第 2 版在格子正中，第 1 版在四格相交的角上
