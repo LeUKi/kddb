@@ -22,7 +22,7 @@ import { inScope, outOfScope } from "./scope.mjs";
 /**
  * @typedef {{
  *   HB_ORIGIN: string, PAGE_ORIGIN: string, JUDGE_ID: string, MIN_JUDGE_VERSION: string,
- *   CLAIM_KID: string, CLAIM_KEY: string, TICKET_KEY: string, LOCAL_SEED?: string, BOT_KEY?: string,
+ *   CLAIM_KID: string, CLAIM_KEY: string, TICKET_KEY: string, LOCAL_SEED?: string, BOT_KEY?: string, MERCHANT_TRIAL?: string,
  *   MINE: DurableObjectNamespace<MineObject>, PRESENCE: DurableObjectNamespace<PresenceObject>, ASSETS: Fetcher,
  * }} Env
  */
@@ -130,6 +130,8 @@ export class MineObject extends DurableObject {
     this.room = new MineRoom(/** @type {import("./room.mjs").Storage} */ (/** @type {unknown} */ (ctx.storage)), {
       // LOCAL_SEED 只在本地联调里有（wrangler.jsonc 的 env.local），线上每局随机
       seed: () => env.LOCAL_SEED || [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+      // MERCHANT_TRIAL 只在 Stage 有：新开的局流浪商人和打火石出得很多，一个人试也看得到（docs/V3_ITEMS.md §28）
+      trial: Boolean(env.MERCHANT_TRIAL),
       sign: async (fields) => signVoucher({ ...fields, kid: env.CLAIM_KID }, JSON.parse(env.CLAIM_KEY)),
       // 不领的人的闹钟（docs/V3_ITEMS.md §9）：每个红包一个
       alarm: { get: () => ctx.storage.getAlarm(), set: (at) => ctx.storage.setAlarm(at) },

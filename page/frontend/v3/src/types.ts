@@ -101,7 +101,7 @@ export interface Rules {
   /** 余量提示（docs/V3_ITEMS.md §25）：'hide' 是发红包的人选了不显示，卡上没有 left；旧局和选了显示的没有这一项 */
   hint?: 'hide'
   /** 1：流浪商人和打火石（2026-12-19 起开的局，docs/V3_ITEMS.md §28）；旧局没有 */
-  merchant?: 1
+  merchant?: 1 | 2
 }
 export interface PublicGame {
   seq: number; rules: Rules; pool: number; left: number

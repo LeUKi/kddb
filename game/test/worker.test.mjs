@@ -116,6 +116,12 @@ describe("一局", () => {
     assert.equal(game.left, 10000);
     assert.equal(me.chances, 3);
   });
+  it("试玩环境（Stage 的 MERCHANT_TRIAL）开的局摊子和打火石出得很多（rules.merchant: 2），别处是 1", async () => {
+    const plain = await new MineRoom(memory(), tools).state(info, 10001, "xiaoming", NOW);
+    assert.equal(plain.game.rules.merchant, 1);
+    const trial = await new MineRoom(memory(), { ...tools, trial: true }).state(info, 10001, "xiaoming", NOW);
+    assert.equal(trial.game.rules.merchant, 2);
+  });
   it("三方积分红包（docs/V3_ITEMS.md §11）：预算按红包信息的 units（多少个最小单位），说的数按最小单位写", async () => {
     const points = { ...info, unit: "星星", pool: "2000", step: "1", units: { pool: 2000, unclaimed: 2000 } };
     const room = new MineRoom(memory(), tools);

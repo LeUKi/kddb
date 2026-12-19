@@ -94,7 +94,8 @@ export class MineRoom {
    * @param {{
    *   sign: (fields: { openedAt: number, id: number, points: number }) => Promise<string>, seed: () => string,
    *   alarm?: { get: () => Promise<number|null>, set: (at: number) => Promise<void> },
-   * }} tools
+   *   trial?: boolean,
+   * }} tools trial：试玩环境（Stage 的 MERCHANT_TRIAL），新开的局摊子和打火石出得很多（rules.merchant: 2）
    */
   constructor(storage, tools) {
     this.storage = storage;
@@ -174,9 +175,11 @@ export class MineRoom {
     // 就是分，和 pool 换算出来的一样（没有 units 的旧红包站照旧按 pool 换算）。三方积分红包记下最小单位，写给人看的数照它写
     const pool = info.units?.pool ?? amountOf(info.pool);
     const step = info.step && info.step !== "0.01" ? info.step : null;
+    const rules = { ...rulesOf(info.params ?? {}, pool), ...(step ? { step } : {}) };
+    if (this.tools.trial && rules.merchant) rules.merchant = 2;
     const game = createGame({
       seed: this.tools.seed(),
-      rules: { ...rulesOf(info.params ?? {}, pool), ...(step ? { step } : {}) },
+      rules,
       pool,
       openedAt: Date.parse(info.openedAt),
       deadlineAt: info.deadlineAt ? Date.parse(info.deadlineAt) : null,

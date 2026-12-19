@@ -1795,6 +1795,13 @@ describe("流浪商人（rules.merchant，docs/V3_ITEMS.md §28）", () => {
     for (const count of Object.values(types)) assert.ok(Math.abs(count - 100) < 40, JSON.stringify(types));
   });
 
+  it("试玩局（rules.merchant: 2，只在 Stage）：一半的珍珠抽中流浪商人，开图奖一半是打火石", () => {
+    const g = shopGame();
+    g.rules.merchant = 2;
+    for (let id = 2; id < 1002; id++) newCard(g, id, id, 0);
+    assert.ok(Math.abs(g.shopsDue - 500) < 80, String(g.shopsDue));
+  });
+
   it("绿宝石不到 5 的局、以前开的局不出", () => {
     const cheap = shopGame({ params: { smallReward: SHOP_MIN_REWARD - 1 } });
     assert.equal(shopsOn(cheap.rules), false);

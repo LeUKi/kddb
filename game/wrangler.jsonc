@@ -49,7 +49,9 @@
         // 逗号隔开，哪个都认
         "JUDGE_ID": "f9cd36e6-66f4-47d9-9427-db1b06bae05b,4fc05cd8-0809-4cb8-b920-d4eeb2925bad,c5d7c883-667f-418f-9827-6218ef86e4b3,d1655e2f-f55e-43e6-9fb5-9b93e2491f96",
         "MIN_JUDGE_VERSION": "1",
-        "CLAIM_KID": "k1"
+        "CLAIM_KID": "k1",
+        // 只在 Stage：新开的局流浪商人和打火石出得很多（rules.merchant: 2），一个人试也看得到
+        "MERCHANT_TRIAL": "1"
       }
     },
     // 本地联调：wrangler dev --env local。令牌、公钥、红包信息都来自开发包的模拟器

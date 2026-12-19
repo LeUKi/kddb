@@ -51,11 +51,13 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   special?: 2,
  *   craftTorches?: 4,
  *   loot?: 1,
- *   merchant?: 1,
+ *   merchant?: 1|2,
  *   step?: string,
  *   hint?: 'hide',
  * }} Rules
  * hint：余量提示（docs/V3_ITEMS.md §25）。'hide' 是不显示：每张卡还剩什么不发给网页；没有这一项是显示。
+ * merchant：有流浪商人和打火石的局（§28）。2 是试玩局：摊子和打火石出得很多，只在设了 MERCHANT_TRIAL 的游戏站
+ * （Stage）开的局是这样，一个人试也看得到；生产上都是 1。
  */
 /** 挖开的格子；burn: 1 是被岩浆吞掉的（uid 0、名字空）。 @typedef {{ uid: number, name: string, at: number, burn?: 1 }} OpenCell */
 /**
@@ -205,6 +207,8 @@ export const MINECART_LOOT = /** @type {const} */ ([["small", 50], ["map", 75], 
 const PEARL_LOOT_FLINT = /** @type {const} */ ([["spyglass", 30], ["map", 55], ["key", 80], ["table", 90], ["flint", 100]]);
 const PEARL_LOOT_SLOW_FLINT = /** @type {const} */ ([["potion", 20], ["spyglass", 44], ["map", 64], ["key", 84], ["table", 92], ["flint", 100]]);
 const MINECART_LOOT_FLINT = /** @type {const} */ ([["small", 45], ["map", 60], ["torch", 70], ["table", 85], ["flint", 100]]);
+/** 试玩局（rules.merchant: 2）：末影珍珠的开图奖一半是打火石 */
+const PEARL_LOOT_TRIAL = /** @type {const} */ ([["spyglass", 15], ["map", 30], ["key", 40], ["table", 50], ["flint", 100]]);
 /** 以前开的局的箱子矿车：小奖 50、火把 25、藏宝图 25 */
 const MINECART_OLD = /** @type {const} */ ([["small", 50], ["torch", 75], ["map", 100]]);
 export const LOOT_WORDS = /** @type {Record<Loot, string>} */ ({
@@ -262,6 +266,8 @@ const EYE_ODDS = /** @type {const} */ ([["end", 50], ["deep", 75], ["nether", 10
  * 下一次没长新卡的挖掘时摆在那张卡旁边（digCell）。
  */
 const PEARL_ODDS_SHOP = /** @type {const} */ ([["normal", 42], ["shop", 50], ["mine", 90], ["trial", 100]]);
+/** 试玩局（rules.merchant: 2）：一半抽中流浪商人 */
+const PEARL_ODDS_TRIAL = /** @type {const} */ ([["normal", 20], ["shop", 70], ["mine", 90], ["trial", 100]]);
 /**
  * 深暗之域第 2 版（docs/V3_ITEMS.md §16）：噪音谁挖都加一，没人挖时慢慢退（每 NOISE_DECAY_MS 退一，挖掘间隔长的局按
  * 间隔的 5 倍）；过了格子数的 WARDEN_FROM 以后，每挖一格都有机会惊醒监守者，越吵越大，最吵时 WARDEN_MAX。
@@ -566,7 +572,7 @@ function newItemsCard(/** @type {Game} */ game, /** @type {number} */ id, /** @t
   let biome = forced ?? "normal";
   if (!forced && nth > 1) {
     const roll = int(0, 99);
-    const odds = (rules.special ?? 0) >= 2 ? (shopsOn(rules) ? PEARL_ODDS_SHOP : PEARL_ODDS) : BIOME_ODDS;
+    const odds = (rules.special ?? 0) >= 2 ? (shopsOn(rules) ? (rules.merchant === 2 ? PEARL_ODDS_TRIAL : PEARL_ODDS_SHOP) : PEARL_ODDS) : BIOME_ODDS;
     const drawn = odds.find(([, upTo]) => roll < upTo)?.[0] ?? "normal";
     // 抽中流浪商人：这张照旧长普通卡，摊子记一笔，下一次挖掘时摆出来（见 PEARL_ODDS_SHOP）
     if (drawn === "shop") game.shopsDue = (game.shopsDue ?? 0) + 1;
@@ -1201,7 +1207,7 @@ function digCell(/** @type {Game} */ game, /** @type {Player} */ player, /** @ty
       publicText = "末影珍珠长出了一张新卡";
       if (rules.loot && bag) {
         const slow = (rules.digInterval ?? 1) >= 3;
-        loot = rollLoot(game, `loot:${cardId}:${index}`, rules.merchant ? (slow ? PEARL_LOOT_SLOW_FLINT : PEARL_LOOT_FLINT) : slow ? PEARL_LOOT_SLOW : PEARL_LOOT);
+        loot = rollLoot(game, `loot:${cardId}:${index}`, rules.merchant === 2 ? PEARL_LOOT_TRIAL : rules.merchant ? (slow ? PEARL_LOOT_SLOW_FLINT : PEARL_LOOT_FLINT) : slow ? PEARL_LOOT_SLOW : PEARL_LOOT);
         giveLoot(player, bag, loot);
         text += `，还捡到了${LOOT_WORDS[loot]}`;
         publicText += `，还捡到了${LOOT_WORDS[loot]}`;
