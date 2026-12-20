@@ -4,7 +4,8 @@
   宽屏（红包窗口在左、网页窗口在右）、手机（底部抽屉）、多人（并排几个手机）。
   网页通过 SDK 发来的消息在这里回答，和网站上一样：只听这个 iframe、来源是网页的地址；
   提交交给本地的 judge.js。地址参数：layout=wide|phone|multi、players=2–4、who=名字、
-  open=1（一进来就打开网页）或 open=0（不打开）、accept=1（当作“打开附带网页？”已经确认过）。
+  open=1（一进来就打开网页）或 open=0（不打开）、accept=1（当作“打开附带网页？”已经确认过）、
+  turn=1（手机横过来：844×390，网站在这么矮的屏幕上也用底部抽屉）。
 -->
 <html lang="zh-CN">
   <head>
@@ -51,6 +52,7 @@
       .phone { flex: none; display: grid; gap: 10px; justify-items: center; }
       .phone-name { color: #fff; font-size: 13px; }
       .phone-screen { position: relative; width: 390px; height: 844px; border-radius: 40px; overflow: hidden; background: var(--glass); box-shadow: 0 0 0 10px #1c0d10, 0 30px 80px rgb(0 0 0 / 0.4); }
+      .phone-screen.turned { width: 844px; height: 390px; border-radius: 32px; }
       .phone-screen .hb-window { position: absolute; inset: 0 0 64px; border-radius: 0; box-shadow: none; }
       .scrim { position: absolute; inset: 0; background: rgb(30 0 6 / 0.28); z-index: 5; }
       .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 64px; z-index: 6; background: var(--glass); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgb(40 0 10 / 0.18); display: flex; flex-direction: column; overflow: hidden; }
@@ -133,6 +135,7 @@
       <label id="who-label">玩家 <select id="who"></select></label>
       <label id="count-label">人数 <select id="count"><option>2</option><option>3</option><option>4</option></select></label>
       <span class="grow"></span>
+      <button type="button" class="quiet" id="raise" hidden>加注</button>
       <button type="button" class="quiet" id="end">快进到截止</button>
       <button type="button" class="quiet" id="reset">重新开始</button>
     </div>
@@ -149,6 +152,7 @@
       let layout = LAYOUTS.includes(query.get("layout")) ? query.get("layout") : "wide";
       let count = Math.min(4, Math.max(2, Number(query.get("players")) || 2));
       let single = config.people.includes(query.get("who")) ? query.get("who") : config.people[0];
+      const turned = query.get("turn") === "1";
       const forceOpen = query.get("open") === "1";
       const keepShut = query.get("open") === "0";
       /** accept=1: 打开附带网页？ answered before (npm run page --shot). */
@@ -233,7 +237,9 @@
         ended: "红包已结束。",
         already_claimed: "你已领过这个红包。",
         judge_failed: "判定器出错了，这次没有判定，可以再提交一次。",
-        paused: "判定器连续出错，暂停领取。",
+        // Its code failing, or the sender's merchant short of funds: the
+        // result's message says which, when it has one (sweep 2026-11-21).
+        paused: "暂停领取。",
         busy: "上一次还没有结果。",
       };
 
@@ -625,7 +631,7 @@
               const result = await send(seat, seat.input.value);
               if (result.judged) seat.input.value = "";
               else if (result.reason !== "cooldown")
-                seat.message = notJudged[result.reason] ?? result.message ?? "没有提交。";
+                seat.message = result.message ?? notJudged[result.reason] ?? "没有提交。";
             } catch (error) {
               seat.message = `出错：${error.message}`;
             } finally {
@@ -665,7 +671,7 @@
           seat.sheetTitle = h("div", { class: "titlebar", hidden: true }, h("div", { class: "globe" }, "🌐"), titles(),
             h("button", { type: "button", class: "quiet", onclick: () => closePage(seat) }, "收起"));
           seat.sheet = h("div", { class: "sheet" }, h("div", { class: "handle" }), seat.peek, seat.sheetTitle, seat.pageBody);
-          seat.el = h("div", { class: "phone-screen" }, hbWindow, seat.scrim, seat.sheet);
+          seat.el = h("div", { class: turned ? "phone-screen turned" : "phone-screen" }, hbWindow, seat.scrim, seat.sheet);
         }
         return seat;
       }
@@ -706,8 +712,8 @@
 
       /** Phones too many for the window: all of them smaller, together. */
       function fit(row) {
-        const width = row.children.length * 410 + 32;
-        const scale = Math.min(1, (window.innerWidth - 32) / width, (window.innerHeight - 48 - 48 - 40) / 880);
+        const width = row.children.length * (turned ? 864 : 410) + 32;
+        const scale = Math.min(1, (window.innerWidth - 32) / width, (window.innerHeight - 48 - 48 - 40) / (turned ? 426 : 880));
         row.style.zoom = String(Math.max(0.45, scale));
       }
 
@@ -735,6 +741,20 @@
         $("log-lines").textContent = "";
         log("重新开始");
         build();
+      });
+      // 加注 (meta.raise): by whoever plays; the first person when it is nobody.
+      if (config.raise) {
+        $("raise").hidden = false;
+        $("raise").textContent = `加注 ${config.raise.text}`;
+      }
+      $("raise").addEventListener("click", async () => {
+        const who = seats[0].who === config.guest ? config.people[0] : seats[0].who;
+        try {
+          log((await api("/api/raise", { who, amount: config.raise.amount })).line);
+        } catch (error) {
+          log(error.message);
+        }
+        await refreshAll();
       });
       $("end").addEventListener("click", async () => {
         const answer = await api("/api/end", {});

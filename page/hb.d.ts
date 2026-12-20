@@ -22,8 +22,13 @@ export interface HbHongbao {
   points: { name: string; unit: string; host: string } | null;
   /** 红包没公开份数时是 null；代码判定红包没有份数，也是 null */
   shares: { total: number; claimed: number; remaining: number } | null;
-  /** 奖池总额，比如 "10.00"；没有时 null */
+  /** 奖池总额，比如 "10.00"，有人加注以后含加注的；没有时 null */
   pool: string | null;
+  /**
+   * 奖池里有多少是开放以后加注来的，比如 "5.00"，没有是 "0.00"；红包没公开份数时
+   * null。有人加注时 hb.on("hongbao") 会收到新的数
+   */
+  raised: string | null;
   /**
    * 代码判定红包的奖池还剩多少，比如 "12.50"：总奖池减去已经结算的和大家的
    * 待结算；别的红包是 null
@@ -76,7 +81,7 @@ export type HbReason =
   | "busy"
   /** 没完成或没通过人机验证 */
   | "human_check"
-  /** 不在领取范围 */
+  /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
   /** 已经领到过或已经结算了 */
   | "already_claimed"
@@ -84,7 +89,7 @@ export type HbReason =
   | "not_open"
   /** 红包已结束 */
   | "ended"
-  /** 判定器连续出错，暂停领取 */
+  /** 暂停领取（判定器连续出错，或红包作者的 LDC 商户余额不足；余额不足时 message 是原因） */
   | "paused"
   /** 判定器出错了，这次没有判定，可以再提交 */
   | "judge_failed"
@@ -141,11 +146,11 @@ export type HbFillReason =
   | "not_open"
   /** 红包已结束 */
   | "ended"
-  /** 判定器连续出错，暂停领取 */
+  /** 暂停领取（判定器连续出错，或红包作者的 LDC 商户余额不足） */
   | "paused"
   /** 已经领到过、报过名或已经结算了 */
   | "already_claimed"
-  /** 不在领取范围 */
+  /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
   /** 指令框正在提交，等有了结果再填 */
   | "busy"
@@ -170,7 +175,7 @@ export type HbMe =
       avatar: string | null;
       /** 现在能不能参加（领取、报名或提交给判定器） */
       open: boolean;
-      /** 不能参加的原因 */
+      /** 不能参加的原因；paused 是暂停领取（判定器连续出错，或红包作者的 LDC 商户余额不足） */
       why?:
         | "not_open"
         | "ended"
@@ -183,7 +188,7 @@ export type HbMe =
       claim: {
         amount: string;
         unit: string;
-        /** paid 已到账，paying 正在付，failed 没发出，none 不付款（发红包的人自己领的） */
+        /** paid 已发放，paying 发放中，failed 发放失败，none 不发放（发红包的人自己领的） */
         payment: "paid" | "paying" | "failed" | "none";
       } | null;
       /** 限时开奖：已经报了名 */

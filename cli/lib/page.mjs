@@ -19,6 +19,7 @@ import {
   judgeNext,
   LIMITS,
   pageOf,
+  raiseScenario,
   setupSeed,
   splitParams,
   startScenario,
@@ -37,6 +38,10 @@ import {
 } from "./files.mjs";
 import { openSandbox } from "./sandbox.mjs";
 import { INFO_PATH, localInfo, localSigner, SENDER_ID } from "./signer.mjs";
+
+/** One 加注 from the toolbar, in 最小单位: 10 🐟. */
+const RAISE = 1000;
+
 import { outcome, paidNow, paramsOf, printLedger } from "./simulate.mjs";
 import { readSimulation } from "./simulation.mjs";
 import { amountsIn, failureText, say, unitNow, yuan } from "./words.mjs";
@@ -213,6 +218,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
   // 三方积分: every amount is so many 最小单位 (hongbao.points.step).
   amountsIn(plan.hongbao.points);
   const { title, total, count, minEach } = plan.hongbao;
+  /** Its 加注 (meta.raise), oldest first; null for a judge without it. */
+  const raises = sandbox.declarations.meta?.raise === true ? [] : null;
   const opened = await sandbox.setup(
     params,
     { title, total, count, minEach, ...unitFieldsOf(plan.hongbao.points) },
@@ -241,6 +248,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     /** Every judged submission, oldest first. */
     judgments: [],
     judged: 0,
+    raises,
     /** Who submitted last when (this computer's clock). */
     last: new Map(),
     /** 快进到截止 moves the clock on by this much. */
@@ -279,7 +287,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
       ...unitFieldsOf(plan.hongbao.points),
       // No shares from protocol 5: what is left unclaimed instead.
       shares: null,
-      pool: yuan(total),
+      pool: yuan(scenario.hongbao.total),
+      raised: yuan(scenario.hongbao.raised ?? 0),
       unclaimed: yuan(unclaimedOf(scenario)),
       deadlineAt: iso(plan.hongbao.endsAt),
       judged: game.judged,
@@ -310,6 +319,16 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
         amount: yuan(person.settled),
       })),
   });
+
+  /** 加注: `amount` more in its pool from the next judgment on. */
+  game.raise = (who, amount) => {
+    if (!raises)
+      throw new KitError("判定器的 meta 里没写 raise: true，不能加注");
+    if (ended()) throw new KitError("红包已经结束，不能加注");
+    raiseScenario(scenario, amount);
+    raises.push({ n: raises.length + 1, who, amount, at: game.clock() });
+    return `${who} 加注了 ${yuan(amount)}，奖池现在 ${yuan(scenario.hongbao.total)}`;
+  };
 
   /** 快进到截止: the clock to the deadline, everyone left settled then. */
   game.end = () => {
@@ -631,6 +650,10 @@ export async function startPage({
                 people: [...plan.people, GUEST],
                 guest: GUEST,
                 cooldown,
+                // What the toolbar's 加注 puts in; null for a judge without it.
+                raise: game.raises
+                  ? { amount: RAISE, text: yuan(RAISE) }
+                  : null,
                 // The 红包 as its sender starts it from this judge.
                 // 模拟器里每个人的头像：一个带名字首字的色块（真的红包站是 LINUX DO 的头像）
                 avatars: Object.fromEntries(
@@ -693,8 +716,9 @@ export async function startPage({
             declarations: sandbox.declarations.params,
             values: params.values,
             ended: game.state().hongbao.status === "ended",
-            hongbao: plan.hongbao,
+            hongbao: game.scenario.hongbao,
             unclaimed: unclaimedOf(game.scenario),
+            raises: game.raises,
           }),
           200,
           { "access-control-allow-origin": "*" },
@@ -726,6 +750,16 @@ export async function startPage({
           ...identity,
           expiresAt: iso(Date.parse(identity.expiresAt) + game.offset()),
         });
+      }
+      if (request.method === "POST" && url.pathname === "/api/raise") {
+        const { who, amount } = await bodyOf(request);
+        if (typeof who !== "string" || who === GUEST)
+          return json(response, { error: "没登录" }, 400);
+        if (!Number.isSafeInteger(amount) || amount < 1)
+          return json(response, { error: "amount 要是正整数" }, 400);
+        const line = game.raise(who, amount);
+        print(line);
+        return json(response, { line, state: game.state() });
       }
       if (request.method === "POST" && url.pathname === "/api/end") {
         const settled = game.end();
@@ -920,21 +954,30 @@ async function browserOf() {
     throw new KitError(
       "没有 playwright-core：在开发包目录里运行 npm install（只装驱动，不带浏览器）",
     );
+  // The kit has playwright-core only: `npx playwright` would fetch the
+  // latest playwright, whose Chromium build this driver does not look for,
+  // so the hint names the kit's own bin. The bundled try's error says why
+  // it failed (not there, or on Linux the system libraries); only its
+  // first line, as the rest suggests `npx playwright` again (sweep
+  // 2026-11-21). Tests skip on the 没找到浏览器 prefix.
+  let last;
   for (const channel of ["chrome", "msedge", undefined])
     try {
       return await chromium.launch(channel ? { channel } : {});
-    } catch {
-      // The next one.
+    } catch (error) {
+      last = error;
     }
+  const why = String(last?.message ?? last ?? "").split("\n")[0];
   throw new KitError(
-    "没找到浏览器：装 Chrome 或 Edge，或者运行 npx playwright install chromium（约 150 MB）",
+    `没找到浏览器：装 Chrome 或 Edge，或者在开发包目录里运行 npx playwright-core install chromium（约 150 MB；Linux 上加 --with-deps 连系统库一起装）${why ? `\n${why}` : ""}`,
   );
 }
 
 /**
- * npm run page --shot: the simulator in a browser no one sees, three
- * shots (wide with the page open, the phone with its sheet down, and
- * up), and what went wrong in the page: its errors, requests that failed,
+ * npm run page --shot: the simulator in a browser no one sees, five
+ * shots (wide with the page open, a smaller 1280×720 screen the same way,
+ * the phone with its sheet down, and up, and turned on its side with the
+ * sheet up), and what went wrong in the page: its errors, requests that failed,
  * whether it reached the SDK. Not 0 when something did.
  */
 export async function shotCommand({ root, out, play, live, print }) {
@@ -985,6 +1028,14 @@ export async function shotCommand({ root, out, play, live, print }) {
         connects: true,
       },
       {
+        file: "wide-720.png",
+        what: "1280×720 的屏幕，网页窗口打开",
+        size: { width: 1280, height: 720 },
+        query: "layout=wide&open=1&accept=1",
+        part: null,
+        connects: true,
+      },
+      {
         file: "phone.png",
         what: "手机，抽屉露一条",
         size: { width: 600, height: 1040 },
@@ -997,6 +1048,14 @@ export async function shotCommand({ root, out, play, live, print }) {
         what: "手机，抽屉拉起",
         size: { width: 600, height: 1040 },
         query: "layout=phone&open=1&accept=1",
+        part: ".phone-screen",
+        connects: true,
+      },
+      {
+        file: "phone-turned.png",
+        what: "手机横过来，抽屉拉起",
+        size: { width: 1100, height: 640 },
+        query: "layout=phone&turn=1&open=1&accept=1",
         part: ".phone-screen",
         connects: true,
       },
@@ -1042,7 +1101,7 @@ export async function shotCommand({ root, out, play, live, print }) {
     else for (const problem of unique) print(`✗ ${problem}`);
     print(
       unique.length === 0
-        ? "没有发现问题：看看三张图，宽屏和手机都对就行"
+        ? "没有发现问题：看看五张图，宽屏和手机都对就行"
         : `发现 ${unique.length} 个问题`,
     );
     return { exitCode: unique.length === 0 ? 0 : 1 };

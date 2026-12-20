@@ -1187,13 +1187,20 @@ export function readHongbaoRules(value) {
   };
 }
 
-/** “1–10 份”, “至少 3 份”, “最多 10 份” (or in LDC): a rule's range. */
-function spanOf({ min, max }, show) {
+/** LDC's: how hongbaoRuleProblems words an amount in 分 unless told. */
+const LDC_AMOUNTS = { format: formatAmount, unit: "LDC" };
+
+/**
+ * “1–10 份”, “至少 3 份”, “最多 10 份”, or amounts (in 分) as `amounts`
+ * words them, “1.00–50.00 LDC”: a rule's range.
+ */
+function spanOf({ min, max }, amounts) {
+  const one = (n) =>
+    amounts ? `${amounts.format(n)} ${amounts.unit}` : `${n} 份`;
   if (min !== undefined && max !== undefined)
-    return show === "份"
-      ? `${min}–${max} 份`
-      : `${formatAmount(min)}–${formatAmount(max)} LDC`;
-  const one = (n) => (show === "份" ? `${n} 份` : ldc(n));
+    return amounts
+      ? `${amounts.format(min)}–${amounts.format(max)} ${amounts.unit}`
+      : `${min}–${max} 份`;
   return min !== undefined ? `至少 ${one(min)}` : `最多 ${one(max)}`;
 }
 
@@ -1207,30 +1214,41 @@ const outside = (rule, value) =>
 /**
  * Where the 红包's numbers fall outside what the judge asks (§4, 发多少):
  * `[{ field, message }]`, field one of count, total, minEach. Amounts are
- * in 分.
+ * in 分; `amounts` words them in the 红包's own unit (`{ format(分),
+ * unit }`, LDC's unless given: a 三方积分红包's, sweep 2026-11-21).
  */
-export function hongbaoRuleProblems(rules, { count, total, minEach }) {
+export function hongbaoRuleProblems(
+  rules,
+  { count, total, minEach },
+  amounts = LDC_AMOUNTS,
+) {
   if (!rules) return [];
   const problems = [];
   if (outside(rules.count, count))
     problems.push({
       field: "count",
-      message: `这个判定器要求 ${spanOf(rules.count, "份")}`,
+      message: `这个判定器要求 ${spanOf(rules.count)}`,
     });
   if (outside(rules.total, total))
     problems.push({
       field: "total",
-      message: `这个判定器要求总奖池 ${spanOf(rules.total, "LDC")}`,
+      message: `这个判定器要求总奖池 ${spanOf(rules.total, amounts)}`,
     });
   if (outside(rules.minEach, minEach))
     problems.push({
       field: "minEach",
-      message: `这个判定器要求每份至少 ${ldc(rules.minEach.min)}`,
+      message: `这个判定器要求每份至少 ${amounts.format(rules.minEach.min)} ${amounts.unit}`,
     });
   return problems;
 }
 
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/**
+ * The site's hosts, with their subdomains: hb.lafi.sh, and meme.442224.xyz,
+ * which it moved from but which still sends every request on to it.
+ */
+const SITE_HOSTS = ["hb.lafi.sh", "meme.442224.xyz"];
 
 /**
  * Why `meta.page` is not a page a 红包 may carry (docs/judge-page-design.md
@@ -1259,7 +1277,7 @@ export function pageProblem(value) {
     return "要写完整的域名（比如 example.com）";
   if (host === "linux.do" || host.endsWith(".linux.do"))
     return "不能用 linux.do 和它的子域名";
-  if (host === "hb.lafi.sh" || host.endsWith(".hb.lafi.sh"))
+  if (SITE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`)))
     return "不能用本站的地址";
   return null;
 }
@@ -1310,15 +1328,17 @@ export function pageOf(meta, values, { local = false } = {}) {
 export function readMeta(value) {
   if (value === undefined || value === null) return { meta: null };
   if (!isObject(value))
-    return { problems: ["meta 要是 { name, description, page, points }"] };
+    return {
+      problems: ["meta 要是 { name, description, page, points, raise }"],
+    };
   const extra = unknownField(
     value,
-    ["name", "description", "page", "points"],
+    ["name", "description", "page", "points", "raise"],
     "meta 里",
   );
   if (extra)
     return {
-      problems: [`${extra}：只能写 name、description、page 和 points`],
+      problems: [`${extra}：只能写 name、description、page、points 和 raise`],
     };
   const problems = [];
   const name = textProblem(value.name, META_LIMITS.name, "meta.name");
@@ -1340,10 +1360,14 @@ export function readMeta(value) {
   // 三方积分 (docs/third-party-points-design.md §10): true, or not written.
   if (value.points !== undefined && value.points !== true)
     problems.push("meta.points 要是 true，或者不写");
+  // 加注 (docs/raise-design.md §10): true, or not written.
+  if (value.raise !== undefined && value.raise !== true)
+    problems.push("meta.raise 要是 true，或者不写");
   if (problems.length > 0) return { problems };
   return {
     meta: {
       ...(value.points === true ? { points: true } : {}),
+      ...(value.raise === true ? { raise: true } : {}),
       name: value.name.trim(),
       ...(value.description !== undefined
         ? { description: value.description.trim() }

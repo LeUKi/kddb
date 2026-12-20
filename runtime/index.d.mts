@@ -105,6 +105,7 @@ export function othersProblem(
 export function moveMoney(
   unclaimed: number,
   moves: readonly { id: number; pending: number; add: number }[],
+  maxEach?: number,
 ): {
   moves: { id: number; before: number; after: number }[];
   unclaimed: number;
@@ -437,6 +438,8 @@ export function hongbaoRuleProblems(
     total?: number | null;
     minEach?: number | null;
   },
+  /** How the messages word an amount in 分: LDC's unless given. */
+  amounts?: { format: (minor: number) => string; unit: string },
 ): { field: "count" | "total" | "minEach"; message: string }[];
 export function readMeta(
   value: unknown,
@@ -614,6 +617,8 @@ export function runTest(
      * (hongbao.points); without it such a test does not pass.
      */
     points?: boolean;
+    /** It declares meta.raise: a test may have 加注 (hongbao.raised, raise). */
+    raise?: boolean;
   },
 ): Promise<TestRun>;
 
@@ -650,6 +655,12 @@ export type Scenario = {
   hongbao: Pick<Submission["hongbao"], "total" | "openedAt" | "endsAt"> &
     Partial<Pick<Submission["hongbao"], "count" | "minEach">> & {
       title?: string;
+      /** 加注 its total has (protocol 5), none when not there. */
+      raised?: number;
+      /** A test's or simulate.json's 三方积分. */
+      points?: TestPoints | null;
+      /** A replay's: hongbao.unit, step and points as the site gave them. */
+      units?: Pick<Submission["hongbao"], "unit" | "step" | "points">;
     };
   claims: Submission["claims"];
   paid: number;
@@ -710,6 +721,8 @@ export function refusalOf(
   user: { id: number },
 ): Refusal | null;
 export function unclaimedOf(scenario: Scenario): number;
+/** Someone adds `amount` to its pool (加注, meta.raise). */
+export function raiseScenario(scenario: Scenario, amount: number): void;
 export function standingOf(
   scenario: Scenario,
   id: number,
@@ -771,6 +784,10 @@ export function judgeNext(
 >;
 
 // records.mjs
+/** hongbao.unit, step and points as the site gave the code (LDC's for older files). */
+export function unitsOfRecords(
+  records: JudgeRecords,
+): Pick<Submission["hongbao"], "unit" | "step" | "points">;
 export function submissionsOf(records: JudgeRecords): Submission[];
 export function answersOf(
   judgment: JudgeRecords["judgments"][number],

@@ -82,3 +82,9 @@
 从红包站仓库的 `kit/` 同步到提交 `a73c69f`（kit 最后一次改动）：`AGENTS.md`、`judge.d.ts`、`page/hb.d.ts`、`runtime/`、`cli/`、`examples/`、两个 schema，官方 README 放在 `docs/UPSTREAM_KIT_README.md`。新东西是三方积分红包（`meta.points`）：金额都是多少个最小单位，`hongbao.step`、`unit`、`points`，`tools.money.format()` 按最小单位写，红包信息多了 `units`。kit 里新加的 `.claude/skills`、`.cursor/rules`、`.gitignore` 没有搬（项目自己的配置）。判定器怎么接见 [V3_ITEMS.md](V3_ITEMS.md) §11。
 
 验证：`npm test` 10 / 10（加了一条三方积分的），`npm run check` “可以去网站部署了”。
+
+## 2026-12-20 同步（加注）
+
+从红包站仓库的 `kit/` 同步到提交 `5dbafe53`：`AGENTS.md`、`judge.d.ts`、`page/hb.d.ts`、`runtime/`、`cli/`、`examples/`（多了一个 `game-service`）、两个 schema、`.claude/skills` 和 `.cursor/rules` 里的那一份，官方 README 放在 `docs/UPSTREAM_KIT_README.md`。用得上的新东西是加注：判定器写 `meta.raise`，红包信息多了 `raised`、`raises`，`tests.json` 能写中途加注，`npm run page` 的工具栏上有“加注”。怎么接见 [V3_ITEMS.md](V3_ITEMS.md) §30。
+
+验证：`npm test` 12 / 12。
