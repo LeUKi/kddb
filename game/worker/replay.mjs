@@ -5,8 +5,8 @@
 
 import { budgetLeft, publicShop, publicTorches } from "../shared/rules.mjs";
 
-/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2 已经被 x-hb-origin 那次的缓存键用过；3：火把；4：流浪商人的卡（shop）、打火石（v 是 flint、f） */
-export const REPLAY_FORMAT = 4;
+/** 整份的格式：改了里面有什么就加一（结束后存着的整份、边缘缓存都按它换新的）。2 已经被 x-hb-origin 那次的缓存键用过；3：火把；4：流浪商人的卡（shop）、打火石（v 是 flint、f）；5：加注（raises，§30） */
+export const REPLAY_FORMAT = 5;
 
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */
@@ -25,8 +25,9 @@ const NOT_A_DIG = new Set(["creeper", "ender", "vault", "trade"]);
  * @param {Game} game
  * @param {Log[]} logs 按序号排好的每一挖
  * @param {Map<number, Player>|null} players 结束后才给（算每挖加减多少用）；进行中是 null
+ * @param {boolean} [raisable] 这个红包能不能加注（§30）：能的话 raises 一直在，没人加过是空的
  */
-export function replayOf(game, logs, players) {
+export function replayOf(game, logs, players, raisable = false) {
   const ended = players !== null;
   const cards = Object.values(game.cards).sort((a, b) => a.id - b.id);
   /** @type {Record<string, string>} */
@@ -58,6 +59,9 @@ export function replayOf(game, logs, players) {
     rules: game.rules,
     pool: game.pool,
     left: budgetLeft(game),
+    // 一笔笔加注（§30）：加在第几挖之后（s）、谁、多少、什么时候；pool 是加完的，减掉它们就是开放时的。
+    // 有这一项的局，进行中奖池分完了也不算结束（还可能有人加注），导播台看它
+    ...(game.raises || raisable ? { raises: game.raises ?? [] } : {}),
     openedAt: game.openedAt,
     deadlineAt: game.deadlineAt,
     stats: game.stats,

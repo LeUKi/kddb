@@ -16,8 +16,8 @@ const takes = (percent: number) => (percent >= 100 ? '全部扣光' : percent ==
 /** 多久：整分钟写分钟。 */
 const span = (seconds: number) => (seconds % 60 === 0 ? `${seconds / 60} 分钟` : `${seconds} 秒`)
 
-/** 这一局的规矩，一样一行。 */
-export function ruleRows(rules: Rules, pool: number, unit: string): RuleRow[] {
+/** 这一局的规矩，一样一行；raised 是奖池里加注来的（docs/V3_ITEMS.md §30），没有就不写。 */
+export function ruleRows(rules: Rules, pool: number, unit: string, raised = 0): RuleRow[] {
   const rows: RuleRow[] = []
   const eye = rules.eyeEvery
   rows.push({
@@ -31,7 +31,7 @@ export function ruleRows(rules: Rules, pool: number, unit: string): RuleRow[] {
   if (eye !== undefined) rows.push({ label: '末影之眼', value: eye ? `每 ${eye} 张卡藏一颗` : '这一局没有' })
   // 余量提示（docs/V3_ITEMS.md §25）：旧判定器开的局没有这一项，是显示
   rows.push({ label: '余量提示', value: rules.hint === 'hide' ? '卡上不标还剩什么' : '每张卡上标出还剩几个 TNT、钻石等' })
-  rows.push({ label: '奖池', value: `${money(pool)} ${unit}，绿宝石每颗 ${money(rules.smallReward)}` })
+  rows.push({ label: '奖池', value: `${money(pool)} ${unit}${raised ? `（其中加注来的 ${money(raised)}）` : ''}，绿宝石每颗 ${money(rules.smallReward)}` })
   return rows
 }
 

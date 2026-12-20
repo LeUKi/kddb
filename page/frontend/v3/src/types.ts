@@ -105,6 +105,8 @@ export interface Rules {
 }
 export interface PublicGame {
   seq: number; rules: Rules; pool: number; left: number
+  /** 奖池里有多少是加注来的（docs/V3_ITEMS.md §30）；没有过加注的局没有这一项 */
+  raised?: number
   deadlineAt: number | null; wrapUpAt: number | null; over: boolean
   stats: Stats; cards: PublicCard[]; feed: FeedItem[]
 }
@@ -176,7 +178,11 @@ export interface LiveDig { type: 'dig'; seq: number; card: PublicCard; newCard: 
 export type LiveStep = LiveCell | LiveDig
 /** 不领的人被苦力怕炸了（docs/V3_ITEMS.md §9）：奖池变了；uids 是被炸的人 */
 export interface LiveDrain { type: 'drain'; uids: number[]; left: number; over: boolean }
-export type Live = LiveStep | LiveCard | LiveDrain | { type: 'claim'; name: string; points: number; stats: Stats }
+/** 有人加注了（docs/V3_ITEMS.md §30）：name 空着是不知道谁；pool 是加完的奖池；resumed：分完了停下的局接着开了。seq 是加在第几挖之后 */
+export interface LiveRaise { type: 'raise'; seq: number; name: string; amount: number; at: number; pool: number; left: number; over: boolean; resumed?: true }
+/** 现在的奖池：断线补漏时、来问有没有加注时给的 */
+export interface LivePool { type: 'pool'; seq: number; pool: number; left: number; over: boolean }
+export type Live = LiveStep | LiveCard | LiveDrain | LiveRaise | LivePool | { type: 'claim'; name: string; points: number; stats: Stats }
 
 /**
  * 写给人看的数（docs/V3_ITEMS.md §11）：数是多少个最小单位，小数位跟着最小单位，同红包站的 tools.money.format：

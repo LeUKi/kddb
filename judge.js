@@ -10,13 +10,16 @@ export const meta = {
   page: "https://hbweb-kddb.lafi.sh/v3/",
   // 能用在三方积分红包上：金额都是多少个最小单位（游戏站、凭证、这里一样）
   points: true,
+  // 能加注（docs/V3_ITEMS.md §30）：游戏站按红包信息里最新的奖池记账，这里按交给它的余下的奖池封顶
+  raise: true,
 };
 
 /**
  * v3 的参数（docs/V3_MAP.md §5，2026-11-06 用户定；第 11 版按 docs/V3_ITEMS.md §14，2026-11-12 用户定；
  * 第 12 版按 §24，2026-11-14 用户定：奖励怎么定，按奖池分或自己定每颗绿宝石的价，下面跟着显示人数或价；
  * 第 13 版按 §25，2026-12-02 用户定：余量提示，显示或不显示；
- * 第 14 版按 §28，2026-12-19：参数没变，绿宝石的价按流浪商人和打火石重新校准，和游戏站一起发）：
+ * 第 14 版按 §28，2026-12-19：参数没变，绿宝石的价按流浪商人和打火石重新校准，和游戏站一起发；
+ * 第 15 版按 §30，2026-12-20 用户定：能加注；挖掘间隔默认 3 秒，以前是 1 秒）：
  * 只留发红包的人心里有数的几样，能选的不让填数。“玩法”一选就顺手填好难度、末影之眼、苦力怕，之后还能改；
  * 特殊区块（末地宝藏、深暗之域、下界）一直都有，不能改。绿宝石值多少按奖池、预计人数、每人挖几次和
  * 末影之眼的档位算；键名和以前一样，游戏站照旧读，以前开的局不变。
@@ -97,7 +100,7 @@ export const params = [
       { value: "10", label: "10 秒" },
       { value: "30", label: "30 秒" },
     ],
-    default: "1",
+    default: "3",
   },
   {
     // docs/V3_ITEMS.md §14、§17：以前填数（0–20），第 11 版三档；末影之眼开的是末地宝藏 50、深暗之域 25、下界 25
@@ -198,7 +201,7 @@ export function explain(params, hongbao) {
   const warnings = {};
   const chances = Math.min(99, Number(params.initialChances) || 20);
   const units = unitsOf(params);
-  const seconds = (chances - 1) * (Number(params.interval) || 1);
+  const seconds = (chances - 1) * (Number(params.interval) || 3);
   hints.interval = `每人挖完 ${chances} 下至少要 ${span(seconds)}，间隔长大家更容易碰面`;
   if (params.reward === "price") {
     const price = Number(params.smallReward);

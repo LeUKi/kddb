@@ -3,7 +3,7 @@
 // 开格子只增不减，所以格子不管先后、不管序号接不接得上，先放上去（看得见），放过的不再放；
 // 序号、动态、奖池、统计按序号一条条接，接不上的留在 ahead 里，等推送晚到的那条或者
 // 找游戏站按序号补（GET /since）。手上的整局从不往回退：比手上旧的整局不要。
-import type { FeedItem, Kind, Live, LiveStep, PublicCard, PublicGame, PublicShop } from './types'
+import type { FeedItem, Kind, Live, LivePool, LiveRaise, LiveStep, PublicCard, PublicGame, PublicShop } from './types'
 
 export interface Merge {
   game: PublicGame
@@ -77,6 +77,19 @@ function advance(game: PublicGame, step: LiveStep): PublicGame {
   return {
     ...game, seq: step.seq, left: step.left, over: step.over, stats: step.stats,
     feed: [feedOf(step), ...game.feed].slice(0, FEED_LIMIT),
+  }
+}
+
+/**
+ * 加注以后的奖池（docs/V3_ITEMS.md §30）：只增不减；还剩多少、分完没有看它说的是第几挖之后，手上已经更新就不用它的。
+ * 分完了停下的局这时会接着开（over 变回 false）。
+ */
+function raise(game: PublicGame, message: LiveRaise | LivePool): PublicGame {
+  const grown = Math.max(0, message.pool - game.pool)
+  return {
+    ...game,
+    ...(grown > 0 ? { pool: message.pool, raised: (game.raised ?? 0) + grown } : {}),
+    ...(message.seq >= game.seq ? { left: message.left, over: message.over } : {}),
   }
 }
 
@@ -166,6 +179,12 @@ export function mergeLive(game: PublicGame, ahead: Map<number, LiveStep>, messag
       next = { ...next, left: message.left, over: next.over || message.over }
       continue
     }
+    if (message.type === 'raise' || message.type === 'pool') {
+      next = raise(next, message)
+      continue
+    }
+    // 以后新加的、这一版网页还不认识的：跳过
+    if (message.type !== 'cell' && message.type !== 'dig') continue
     show(message)
     if (message.seq <= next.seq) continue
     if (message.seq > next.seq + 1) {

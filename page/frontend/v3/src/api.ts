@@ -1,5 +1,5 @@
 import { liveMessages } from './live'
-import type { DigResult, Good, Live, LiveStep, Me, Peek, Prize, PublicCard, Shape, State, Summary } from './types'
+import type { DigResult, Good, Live, LivePool, LiveStep, Me, Peek, Prize, PublicCard, Shape, State, Summary } from './types'
 
 declare const __API_BASE__: string
 
@@ -136,7 +136,12 @@ export class GameApi {
 
   /** 手上到第 seq 条，后面漏了：游戏站给漏的那几条，或者（太多、刚重启）给整局。 */
   since(seq: number) {
-    return this.call<{ messages: LiveStep[] } | { state: State }>('GET', `since?seq=${seq}`)
+    return this.call<{ messages: Live[] } | { state: State }>('GET', `since?seq=${seq}`)
+  }
+
+  /** 红包页上的奖池变大了（有人加注）：请游戏站重新读一次红包信息，回现在的奖池（docs/V3_ITEMS.md §30）。 */
+  raised() {
+    return this.call<LivePool>('POST', 'raised')
   }
 
   claim() {

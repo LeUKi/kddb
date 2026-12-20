@@ -31,6 +31,8 @@ const HONGBAO_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const INFO_TTL_MS = 30_000;
 /** 过了 30 秒、还不到 5 分钟的红包信息：先用着，后台去读新的（挖的人不等红包站） */
 const INFO_STALE_MS = 5 * 60_000;
+/** 网页说有人加注了（POST /raised）：马上重新读红包信息，但离上一次读至少隔这么久，再多的人来说也是这样。 */
+const NUDGE_GAP_MS = 2000;
 
 /** 结束后的导播台整份在边缘缓存多久（秒）；它不会再变，缓存过期只是再问一次房间 */
 const REPLAY_CACHE_S = 3600;
@@ -189,14 +191,37 @@ export class MineObject extends DurableObject {
     return loading;
   }
 
-  /** 读一次红包信息；读不到用上次的；从没读到过就请他稍后再试。 */
+  /** @type {Promise<void>|null} 网页说有人加注了，正等着重新读的那一次（同时来说的共用） */
+  nudging = null;
+
+  /**
+   * 网页看到红包的奖池变大了，来说一声（docs/V3_ITEMS.md §30）：不信它说的数，只是提早重新读一次红包信息。
+   * 刚读过的等够间隔再读，免得读到的正是加注以前的那一份。
+   */
+  nudge(/** @type {string} */ hongbao) {
+    this.nudging ??= (async () => {
+      const wait = NUDGE_GAP_MS - (Date.now() - (this.infoKept?.at ?? 0));
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      await (this.infoLoading ??= this.loadInfo(hongbao).finally(() => {
+        this.infoLoading = null;
+      }));
+    })().finally(() => {
+      this.nudging = null;
+    });
+    return this.nudging;
+  }
+
+  /** 读一次红包信息，有人加注就加进这一局的奖池；读不到用上次的；从没读到过就请他稍后再试。 */
   async loadInfo(/** @type {string} */ hongbao) {
     const now = Date.now();
     try {
       const response = await fetch(`${this.env.HB_ORIGIN}/api/hongbao/${encodeURIComponent(hongbao)}`);
       if (response.ok) {
-        this.infoKept = { info: await response.json(), at: now };
-        return this.infoKept.info;
+        const info = /** @type {import("./room.mjs").Info} */ (await response.json());
+        this.infoKept = { info, at: now };
+        await this.room.raised(info, now);
+        for (const message of this.room.takeOutbox()) this.pushes.push(message);
+        return info;
       }
       if (response.status === 404 && !this.infoKept) throw new RoomError(404, "没有这个红包");
     } catch (error) {
@@ -287,6 +312,15 @@ export class MineObject extends DurableObject {
 
       const who = await this.ticketOf(request.headers.get("Authorization"), hongbao);
       if (!who) return json({ message: "票据过期了，请重新打开矿洞夺宝" }, 401);
+
+      // 网页看到有人加注了（docs/V3_ITEMS.md §30）：重新读一次红包信息，回现在的奖池
+      if (route === "POST /raised") {
+        await this.nudge(hongbao);
+        // 是谁加的在推送里：先发出去，别让这个回答抢在前面
+        this.pushes.flush();
+        return json(this.room.poolNow(await this.room.gameFor(await this.info(hongbao))));
+      }
+
       const info = await this.info(hongbao);
 
       if (route === "GET /state") return json(await this.room.state(info, who.uid, who.name, Date.now()));

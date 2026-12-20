@@ -22,10 +22,14 @@ export interface ReplayCard {
   /** 结束后才有：每一格是什么 */
   deck?: Kind[]
 }
+/** 一笔加注（§30）：加在第几挖之后（0 是第一挖以前）、谁（空着是不知道）、多少、什么时候 */
+export interface ReplayRaise { s: number; name: string; amount: number; at: number }
 export interface Replay {
   v: 1; over: boolean; seq: number; rules: Rules; pool: number; left: number
   openedAt: number; deadlineAt: number | null; stats: Stats
   names: Record<string, string>; cards: ReplayCard[]; digs: ReplayDig[]; seed?: string
+  /** 能加注的红包才有（没人加过是空的）：进行中奖池分完了也不算结束。pool 是加完的 */
+  raises?: ReplayRaise[]
   /** 红包站在哪（游戏站回答的 x-hb-origin，页面自己放进来；拼“红包页”的链接） */
   site?: string
 }
@@ -66,11 +70,40 @@ export function textOf(dig: ReplayDig) {
   }
 }
 
+/** 每一挖之后加注了多少（0 是第一挖以前） */
+function raisedAfter(replay: Replay) {
+  const after = new Map<number, number>()
+  for (const raise of replay.raises ?? []) after.set(raise.s, (after.get(raise.s) ?? 0) + raise.amount)
+  return after
+}
+
+/** 开局时的奖池：减掉后来加注的 */
+export const openingPool = (replay: Replay) => (replay.raises ?? []).reduce((pool, raise) => (raise.s > 0 ? pool - raise.amount : pool), replay.pool)
+
+/** 动态里的一条：一挖，或者一笔加注 */
+export type FeedEntry = { dig: ReplayDig; raise?: undefined } | { raise: ReplayRaise; dig?: undefined }
+
+/** 动态：从第 n 挖往回取最近的几条，加注插在它后面那一挖之前（同一挖之后的几笔，后加的在上） */
+export function feedAt(replay: Replay, n: number, max: number): FeedEntry[] {
+  const out: FeedEntry[] = []
+  const raises = replay.raises ?? []
+  const seq = replay.digs[n - 1]?.s ?? 0
+  let at = raises.length - 1
+  while (at >= 0 && raises[at].s > seq) at -= 1
+  for (let i = n - 1; out.length < max; i--) {
+    while (at >= 0 && raises[at].s >= (replay.digs[i]?.s ?? 0) && out.length < max) out.push({ raise: raises[at--] })
+    if (i < 0) break
+    if (out.length < max) out.push({ dig: replay.digs[i] })
+  }
+  return out
+}
+
 /**
  * 每一挖之后奖池还剩多少（§26 第 2 版）：新局每挖记了 l，是准的；以前结束的局按“奖池减去每人当时手上的”估
  * （approx：不领的人后来被苦力怕炸掉的会回奖池，越往后越偏）；以前还在进行的局没有，是 NaN。
  */
 export function poolSeries(replay: Replay) {
+  const after = raisedAfter(replay)
   const count = replay.digs.length
   const values = new Float64Array(count).fill(Number.NaN)
   const approx = new Uint8Array(count)
@@ -81,7 +114,8 @@ export function poolSeries(replay: Replay) {
       held += dig.p - (last.get(dig.u) ?? 0)
       last.set(dig.u, dig.p)
     }
-    if (dig.l !== undefined) values[index] = dig.l
+    // 这一挖和下一挖之间有人加注：算在这一挖之后
+    if (dig.l !== undefined) values[index] = dig.l + (after.get(dig.s) ?? 0)
     else if (replay.over) {
       values[index] = replay.pool - held
       approx[index] = 1
@@ -92,7 +126,7 @@ export function poolSeries(replay: Replay) {
 
 /** 第 n 挖时奖池还剩多少；开局是整个奖池，最新（或最后）一挖是游戏站给的准数；不知道的是 null */
 export function poolAt(replay: Replay, series: ReturnType<typeof poolSeries>, n: number): { value: number; approx: boolean } | null {
-  if (n <= 0) return { value: replay.pool, approx: false }
+  if (n <= 0) return { value: openingPool(replay), approx: false }
   if (n >= replay.digs.length) return { value: replay.left, approx: false }
   const value = series.values[n - 1]
   return Number.isNaN(value) ? null : { value, approx: series.approx[n - 1] === 1 }
@@ -104,7 +138,7 @@ export function poolCurve(replay: Replay, series: ReturnType<typeof poolSeries>)
   if (count < 2) return null
   const steps = Math.min(600, count - 1)
   // 横着和滑块对齐：第 n 挖之后的那一点在 n / 总挖数；开局（整个奖池）在最左边
-  const points: [number, number][] = [[0, replay.pool]]
+  const points: [number, number][] = [[0, openingPool(replay)]]
   for (let step = 0; step <= steps; step++) {
     const index = Math.round((step * (count - 1)) / steps)
     points.push([((index + 1) / count) * 1000, index === count - 1 ? replay.left : series.values[index]])
@@ -112,7 +146,7 @@ export function poolCurve(replay: Replay, series: ReturnType<typeof poolSeries>)
   const known = points.filter(([, value]) => !Number.isNaN(value)).map(([, value]) => value)
   if (known.length < 2) return null
   const low = Math.min(...known)
-  const top = Math.max(replay.pool, ...known)
+  const top = Math.max(...known)
   const bottom = low - Math.max((top - low) * 0.15, 1)
   const y = (value: number) => (100 - ((value - bottom) / (top - bottom)) * 100).toFixed(1)
   let line = ''
@@ -412,6 +446,7 @@ export function exportOf(replay: Replay, hongbao: string) {
     upToSeq: replay.digs.at(-1)?.s ?? 0,
     rules: replay.rules,
     pool: replay.pool,
+    ...(replay.raises?.length ? { raises: replay.raises.map(raise => ({ afterSeq: raise.s, at: new Date(raise.at).toISOString(), name: raise.name || null, amount: raise.amount })) } : {}),
     openedAt: new Date(replay.openedAt).toISOString(),
     players: Object.entries(replay.names).map(([uid, name]) => ({ uid: Number(uid), name })),
     cards: replay.cards.map(card => ({

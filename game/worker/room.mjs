@@ -5,8 +5,8 @@
 // storage 那几个方法，测试里用一个 Map 顶替。
 
 import {
-  amountOf, claim, createGame, creeperBlast, dig, digBlocked, drainIdle, IDLE_EVERY_MS, idleDelayOf, idleNextAt,
-  newPlayer, privatePlayer, publicCard, publicGame, publicNoise, publicTorches, rulesOf, summaryOf, topWith, totalOf, useItem,
+  addRaise, amountOf, budgetLeft, claim, createGame, creeperBlast, dig, digBlocked, drainIdle, IDLE_EVERY_MS, idleDelayOf, idleNextAt,
+  newPlayer, privatePlayer, publicCard, publicGame, publicNoise, publicTorches, resumeGame, rulesOf, summaryOf, topWith, totalOf, useItem,
 } from "../shared/rules.mjs";
 import { BOT_BASE, BOT_COUNT, pickCell } from "./bots.mjs";
 import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
@@ -24,10 +24,12 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
  * @typedef {{
  *   id: string, status: 'active'|'ended'|'draft', paused?: boolean,
  *   params?: Record<string, unknown>, unit?: string, pool?: string,
- *   step?: string, units?: { pool: number, unclaimed: number|null },
+ *   step?: string, units?: { pool: number, raised?: number|null, unclaimed: number|null },
+ *   raises?: { n: number, username: string, units: number|null, at: string }[]|null,
  *   openedAt?: string, deadlineAt?: string|null,
  *   scope?: import("./scope.mjs").Scope|null,
  * }} Info
+ * raises（docs/V3_ITEMS.md §30）：最近几笔加注；null 是这个红包不能加注，以前的红包站没有这一项。
  */
 /** @typedef {import("../shared/rules.mjs").Game} Game */
 /** @typedef {import("../shared/rules.mjs").Player} Player */
@@ -50,10 +52,18 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
  *   vaults?: Record<string, number>, wave?: number,
  * }} CellMessage
  */
+/** 现在的奖池（含加注来的）、还剩多少、分完没有。 @typedef {{ type: "pool", seq: number, pool: number, left: number, over: boolean }} PoolMessage */
 /** 内存里留最近这么多条第 2 版推送，网页漏了几条时按序号补（GET /since），不用重读整局。 */
 export const RECENT_LIMIT = 2000;
 /** 结束后的导播台整份比这个短才存（Durable Object 一个值最多 2 MB，留点余量）。 */
 export const REPLAY_KEEP_MAX = 1_800_000;
+
+/** 奖池现在多少个最小单位，含加注来的。 */
+const poolOf = (/** @type {Info} */ info) => info.units?.pool ?? amountOf(info.pool ?? "0");
+/** 还可能有人加注：红包没结束时，奖池分完了也可能接着挖（§30）。 */
+const raisable = (/** @type {Info} */ info) => Array.isArray(info.raises);
+/** 这一局再也不会有人挖了：红包不在进行中，或者奖池分完了、又不会有人加注。 */
+const closed = (/** @type {Info} */ info, /** @type {Game} */ game) => info.status !== "active" || (game.over && !raisable(info));
 
 export class RoomError extends Error {
   constructor(/** @type {number} */ status, /** @type {string} */ message) {
@@ -126,10 +136,11 @@ export class MineRoom {
       if (key.startsWith("log:")) this.logs.push({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) });
   }
 
-  /** 这一局对导播台算不算结束了：红包不在进行中，或者奖池分完了。 */
+  /**
+   * 这一局对导播台算不算结束了：结束了才给底牌和种子。能加注的红包，奖池分完了还可能接着挖，等红包结束才算。
+   */
   async ended(/** @type {Info} */ info) {
-    const game = await this.gameFor(info);
-    return info.status !== "active" || game.over;
+    return closed(info, await this.gameFor(info));
   }
 
   /**
@@ -138,8 +149,7 @@ export class MineRoom {
    */
   async replay(/** @type {Info} */ info) {
     const game = await this.gameFor(info);
-    const ended = info.status !== "active" || game.over;
-    if (!ended) return JSON.stringify(replayOf(game, await this.logList(), null));
+    if (!closed(info, game)) return JSON.stringify(replayOf(game, await this.logList(), null, raisable(info)));
     if (this.finalReplay) return this.finalReplay;
     const key = `replay:final:${REPLAY_FORMAT}`;
     const kept = /** @type {string|undefined} */ (await this.storage.get(key));
@@ -147,7 +157,7 @@ export class MineRoom {
     const players = await this.storage.list({ prefix: "player:" });
     const byUid = new Map([...players.values()].map((player) => [/** @type {Player} */ (player).uid, /** @type {Player} */ (player)]));
     for (const [uid, player] of this.players) byUid.set(uid, player);
-    const text = JSON.stringify(replayOf(game, await this.logList(), byUid));
+    const text = JSON.stringify(replayOf(game, await this.logList(), byUid, raisable(info)));
     if (text.length < REPLAY_KEEP_MAX) await this.storage.put({ [key]: text });
     // 以前格式的那份不要了
     await this.storage.delete(["replay:final", ...Array.from({ length: REPLAY_FORMAT - 1 }, (_, i) => `replay:final:${i + 1}`)]);
@@ -173,7 +183,8 @@ export class MineRoom {
       throw new RoomError(409, "红包还没开放");
     // 记账按多少个最小单位（docs/V3_ITEMS.md §11）：红包信息的 units 就是这个数；LDC 和🐟的最小单位是 0.01，
     // 就是分，和 pool 换算出来的一样（没有 units 的旧红包站照旧按 pool 换算）。三方积分红包记下最小单位，写给人看的数照它写
-    const pool = info.units?.pool ?? amountOf(info.pool);
+    // 绿宝石的价按开放时的奖池算（发红包的人填表时看到的那个），开局以前就有人加注也一样（§30）
+    const pool = poolOf(info) - (info.units?.raised ?? 0);
     const step = info.step && info.step !== "0.01" ? info.step : null;
     const rules = { ...rulesOf(info.params ?? {}, pool), ...(step ? { step } : {}) };
     if (this.tools.trial && rules.merchant) rules.merchant = 2;
@@ -184,6 +195,7 @@ export class MineRoom {
       openedAt: Date.parse(info.openedAt),
       deadlineAt: info.deadlineAt ? Date.parse(info.deadlineAt) : null,
     });
+    this.grow(info, game);
     const { cards, ...meta } = game;
     /** @type {Record<string, unknown>} */
     const entries = { game: meta };
@@ -191,6 +203,55 @@ export class MineRoom {
     await this.storage.put(entries);
     this.game = game;
     return game;
+  }
+
+  /**
+   * 红包信息里的奖池比这一局的大：有人加注了（§30）。加了多少以奖池为准；是谁、一笔多少看 raises，对不上
+   * （红包没公开数量、一下子加了太多笔）就记成一笔、不说是谁。只改内存里的，返回新加的几笔。
+   */
+  grow(/** @type {Info} */ info, /** @type {Game} */ game, now = Date.now()) {
+    const grown = poolOf(info) - game.pool;
+    if (!(grown > 0)) return [];
+    const list = info.raises ?? [];
+    const fresh = list.filter((raise) => raise.n > (game.raisedTo ?? 0));
+    const added = fresh.reduce((sum, raise) => sum + (raise.units ?? 0), 0) === grown
+      ? fresh.map((raise) => ({ name: raise.username, amount: raise.units ?? 0, at: Date.parse(raise.at) }))
+      : [{ name: "", amount: grown, at: now }];
+    for (const raise of added) addRaise(game, raise);
+    game.raisedTo = Math.max(game.raisedTo ?? 0, ...list.map((raise) => raise.n));
+    return added;
+  }
+
+  /**
+   * 每次读到新的红包信息都来一下：有人加注就加进奖池、存下，一笔推一条 raise（seq 是加在第几挖之后）。分完了
+   * 停下的局接着开（红包还在进行时），手里还有分的人重新排进“不领的人”。
+   */
+  async raised(/** @type {Info} */ info, /** @type {number} */ now) {
+    if (info.status === "draft") return;
+    await this.load();
+    const game = this.game;
+    if (!game) return;
+    const added = this.grow(info, game, now);
+    if (added.length === 0) return;
+    const resumed = info.status === "active" && resumeGame(game, now);
+    for (const { name, amount, at } of added)
+      this.outbox.push({ type: "raise", seq: game.seq, name, amount, at, pool: game.pool, left: budgetLeft(game), over: game.over, ...(resumed ? { resumed: true } : {}) });
+    const { cards: _cards, ...meta } = game;
+    await this.storage.put({ game: meta });
+    if (!resumed || (game.rules.items ?? 0) < 2) return;
+    const holders = await this.holderSet();
+    /** @type {Record<string, unknown>} */
+    const entries = {};
+    for (const value of (await this.storage.list({ prefix: "player:" })).values()) {
+      const player = this.players.get(/** @type {Player} */ (value).uid) ?? /** @type {Player} */ (value);
+      if (player.status !== "playing" || player.points <= 0) continue;
+      entries[`hold:${player.uid}`] = 1;
+      holders.add(player.uid);
+      this.holdNext.delete(player.uid);
+    }
+    if (Object.keys(entries).length === 0) return;
+    await this.storage.put(entries);
+    await this.wake(game, now);
   }
 
   async playerOf(/** @type {Game} */ game, /** @type {number} */ uid, /** @type {string} */ name) {
@@ -578,15 +639,22 @@ export class MineRoom {
 
   /**
    * 网页手上到第 seq 条，后面漏了：内存里还有就给这几条，没有（刚重启、漏得太多）就给整局。
-   * @returns {Promise<{ messages: CellMessage[] } | { state: Awaited<ReturnType<MineRoom["state"]>> }>}
+   * 断开的时候可能漏了加注：加注没有序号，有过加注的局另带一条 pool，说现在的奖池（§30）。
+   * @returns {Promise<{ messages: (CellMessage|PoolMessage)[] } | { state: Awaited<ReturnType<MineRoom["state"]>> }>}
    */
   async since(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {number} */ seq, /** @type {number} */ now) {
     const game = await this.gameFor(info);
-    if (seq >= game.seq) return { messages: [] };
+    const pool = game.raises ? [this.poolNow(game)] : [];
+    if (seq >= game.seq) return { messages: pool };
     const first = this.recent[0];
     if (first && seq >= 0 && first.seq <= seq + 1 && this.recent.at(-1)?.seq === game.seq)
-      return { messages: this.recent.slice(seq + 1 - first.seq) };
+      return { messages: [...this.recent.slice(seq + 1 - first.seq), ...pool] };
     return { state: await this.state(info, uid, name, now, { touch: false }) };
+  }
+
+  /** 现在的奖池：补漏的时候、网页来说有人加注了的时候给它（§30）。 @returns {PoolMessage} */
+  poolNow(/** @type {Game} */ game) {
+    return { type: "pool", seq: game.seq, pool: game.pool, left: budgetLeft(game), over: game.over };
   }
 
   /** 收益卡：自己的逐格记录和数，全场前几名。 */

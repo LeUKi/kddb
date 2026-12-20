@@ -2,7 +2,7 @@
 // 游戏页要（postMessage，只认同源），票据不进地址。进行中再接游戏原有的推送，每来一格往后加；
 // 序号接不上、断了、局结束了，就重新要一份整局。不轮询。
 import { liveMessages } from '../live'
-import type { LiveCard, LiveCell, PublicCard } from '../types'
+import type { LiveCard, LiveCell, LiveRaise, PublicCard } from '../types'
 import type { Replay, ReplayCard } from './data'
 
 declare const __API_BASE__: string
@@ -86,8 +86,16 @@ export function acceptCell(replay: Replay, message: LiveCell): 'ok' | 'gap' | 's
     for (const burned of message.burned ?? []) (card.burned ??= []).push([burned.index, burned.kind, cell.at])
     if (message.closed && card.closedAt === undefined) card.closedAt = message.wokeBy?.at ?? cell.at
   }
-  if (message.over) replay.over = true
+  // 能加注的红包奖池分完了还可能接着挖（§30），等红包结束才算结束
+  if (message.over && !replay.raises) replay.over = true
   return 'ok'
+}
+
+/** 推送来的一笔加注（§30）：记下，奖池变大。 */
+export function acceptRaise(replay: Replay, message: LiveRaise) {
+  replay.raises = [...(replay.raises ?? []), { s: message.seq, name: message.name, amount: message.amount, at: message.at }]
+  replay.pool = message.pool
+  replay.left = message.left
 }
 
 /** 推送来的整张卡（插了火把、开了宝库）：换上它的火把。返回变没变。 */
@@ -103,7 +111,7 @@ export function acceptCard(replay: Replay, message: LiveCard) {
  * 接游戏原有的推送（第 2 版，只有变了的那一格）。断了按 2、4、8…最多 30 秒重连；票据过期（连不上）时
  * onClosed 让页面再要一张。返回关掉的函数。
  */
-export function connectLive(hongbao: string, ticket: () => string | null, on: { cell: (message: LiveCell) => void; card: (message: LiveCard) => void; open: () => void; lost: () => void }) {
+export function connectLive(hongbao: string, ticket: () => string | null, on: { cell: (message: LiveCell) => void; card: (message: LiveCard) => void; raise: (message: LiveRaise) => void; open: () => void; lost: () => void }) {
   let socket: WebSocket | null = null
   let stopped = false
   let wait = 2000
@@ -126,6 +134,7 @@ export function connectLive(hongbao: string, ticket: () => string | null, on: { 
       for (const message of liveMessages(event.data)) {
         if (message.type === 'cell') on.cell(message)
         else if (message.type === 'card') on.card(message)
+        else if (message.type === 'raise') on.raise(message)
       }
     }
     socket.onclose = () => {

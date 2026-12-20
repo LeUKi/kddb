@@ -145,8 +145,12 @@ import { lavaOf, railsOf, trialLayout } from "./layouts.mjs";
  *   stats: { digs: number, players: number, claimed: number, claimedPoints: number },
  *   over: boolean,
  *   top?: TopEntry[],
+ *   raises?: Raise[], raisedTo?: number, resumedAt?: number,
  * }} Game
+ * 加注（docs/V3_ITEMS.md §30）：pool 含加注来的；raises 一笔一条，raisedTo 是认到红包信息里的第几笔，
+ * resumedAt 是分完了停下以后、有人加注又接着开的时刻。
  */
+/** 一笔加注：s 是加在第几挖之后（0 是第一挖以前），name 是谁（红包信息没说时是空的），amount 多少个最小单位，at 什么时候。 @typedef {{ s: number, name: string, amount: number, at: number }} Raise */
 /** 挖开一格的输出（镐子一格，附魔镐每格一份）。 @typedef {{ result: Result, feed: FeedItem, newCard: Card|null, burned: { index: number, kind: Kind }[] }} CellOut */
 
 /** 每张卡占一个 7×7 的格位，5×5、6×6 的卡在格位里居中。 */
@@ -944,6 +948,26 @@ export function publicShop(/** @type {Shop} */ shop) {
 /** 预算还剩多少分：总奖池减去大家手里的分（领了的、没领的、末影箱里的都算）。 */
 export function budgetLeft(/** @type {Game} */ game) {
   return Math.max(0, game.pool - game.used);
+}
+
+/** 奖池里有多少是加注来的。 */
+export const raisedOf = (/** @type {Pick<Game, 'raises'>} */ game) => (game.raises ?? []).reduce((sum, raise) => sum + raise.amount, 0);
+
+/** 有人加注（docs/V3_ITEMS.md §30）：奖池变大，绿宝石的价和别的规矩都不变，是开放时定的。 */
+export function addRaise(/** @type {Game} */ game, /** @type {Omit<Raise, 's'>} */ raise) {
+  game.pool += raise.amount;
+  game.raises = [...(game.raises ?? []), { s: game.seq, ...raise }];
+}
+
+/**
+ * 分完了停下的局，加注以后接着开。最后那一挖以前矿洞里一定还有末影珍珠（digCell），所以有地方挖；
+ * 领过的人还是不能再挖。返回接着开了没有。
+ */
+export function resumeGame(/** @type {Game} */ game, /** @type {number} */ now) {
+  if (!game.over || budgetLeft(game) <= 0) return false;
+  game.over = false;
+  game.resumedAt = now;
+  return true;
 }
 
 /** 第一次来的人。 */
@@ -2064,7 +2088,7 @@ export const creeperSeconds = (/** @type {Rules} */ rules) => (rules.items ? rul
 export function creeperMsOf(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {number} */ now) {
   const seconds = creeperSeconds(game.rules);
   if (seconds <= 0 || player.points <= 0 || digBlocked(game, player, now, { cooling: false })) return null;
-  return Math.max(0, (player.activeAt ?? now) + seconds * 1000 - now);
+  return Math.max(0, Math.max(player.activeAt ?? now, game.resumedAt ?? 0) + seconds * 1000 - now);
 }
 
 /**
@@ -2078,7 +2102,7 @@ export function creeperBlast(/** @type {Game} */ game, /** @type {Player} */ pla
   const blocked = digBlocked(game, player, now, { cooling: false });
   if (blocked) return { ok: false, message: blocked };
   if (player.points <= 0) return { ok: false, message: "手上没有分，苦力怕不会来" };
-  if (now - (player.activeAt ?? now) < seconds * 1000 + CREEPER_FUSE_MS - CREEPER_SLACK_MS)
+  if (now - Math.max(player.activeAt ?? now, game.resumedAt ?? 0) < seconds * 1000 + CREEPER_FUSE_MS - CREEPER_SLACK_MS)
     return { ok: false, message: "苦力怕还没到时候" };
   const lost = creeperLoss(game.rules, player.points);
   player.points -= lost;
@@ -2097,8 +2121,11 @@ function creeperLoss(/** @type {Rules} */ rules, /** @type {number} */ points) {
 /** 不领的人没动多久起被炸：5 分钟，苦力怕参数更长时等网页上的苦力怕先来过（参数加 10 秒）。 */
 export const idleDelayOf = (/** @type {Rules} */ rules) => Math.max(IDLE_MS, creeperSeconds(rules) * 1000 + CREEPER_FUSE_MS);
 
+/** 他最后一次动的时刻；奖池分完停下过的局从接着开的那一刻算起（停着的时候想挖也挖不了，§30）。 */
+const stirredAt = (/** @type {Game} */ game, /** @type {Player} */ player) => Math.max(player.activeAt ?? 0, game.resumedAt ?? 0);
+
 /** 不领的人从什么时候起被炸。 */
-const idleFrom = (/** @type {Game} */ game, /** @type {Player} */ player) => (player.activeAt ?? 0) + idleDelayOf(game.rules);
+const idleFrom = (/** @type {Game} */ game, /** @type {Player} */ player) => stirredAt(game, player) + idleDelayOf(game.rules);
 
 /** 这个人会不会被当成不领的人炸（第 2 版的局、开着苦力怕、手上有分、还能挖）。 */
 function drainable(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {number} */ now) {
@@ -2109,13 +2136,13 @@ function drainable(/** @type {Game} */ game, /** @type {Player} */ player, /** @
 /**
  * 不领的人（§9）：5 分钟没挖、没用道具起，每 60 秒苦力怕炸一次（20%，至少 0.01），把到 now 为止该炸的
  * 几次一起算掉（谁来算都一样：本人回来时、游戏站的闹钟）；扣掉的回到预算，逐格记录里记一步。返回这次
- * 扣掉的分（0 是没到时候或不适用）。drained 记着从哪次动作（activeAt）起已经炸过几次，动一下就重来。
+ * 扣掉的分（0 是没到时候或不适用）。drained 记着从哪次动作（stirredAt）起已经炸过几次，动一下就重来。
  */
 export function drainIdle(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {number} */ now) {
   if (!drainable(game, player, now)) return 0;
   const from = idleFrom(game, player);
   if (now < from) return 0;
-  const done = player.drained?.from === player.activeAt ? player.drained.times : 0;
+  const done = player.drained?.from === stirredAt(game, player) ? player.drained.times : 0;
   const due = Math.floor((now - from) / IDLE_EVERY_MS) + 1;
   let lost = 0;
   for (let time = done; time < due && player.points > 0; time++) {
@@ -2123,7 +2150,7 @@ export function drainIdle(/** @type {Game} */ game, /** @type {Player} */ player
     player.points -= each;
     lost += each;
   }
-  player.drained = { from: player.activeAt ?? 0, times: due };
+  player.drained = { from: stirredAt(game, player), times: due };
   if (lost > 0) {
     game.used -= lost;
     player.trail?.push({ k: "creeper", a: -lost, p: totalOf(player) });
@@ -2135,7 +2162,7 @@ export function drainIdle(/** @type {Game} */ game, /** @type {Player} */ player
 export function idleNextAt(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {number} */ now) {
   if (!drainable(game, player, now)) return null;
   const from = idleFrom(game, player);
-  const done = player.drained?.from === player.activeAt ? player.drained.times : 0;
+  const done = player.drained?.from === stirredAt(game, player) ? player.drained.times : 0;
   return from + done * IDLE_EVERY_MS;
 }
 
@@ -2228,6 +2255,7 @@ export function publicGame(/** @type {Game} */ game) {
     seq: game.seq,
     rules: game.rules,
     pool: game.pool,
+    ...(game.raises ? { raised: raisedOf(game) } : {}),
     left: budgetLeft(game),
     deadlineAt: game.deadlineAt,
     wrapUpAt: game.deadlineAt === null ? null : game.deadlineAt - WRAP_UP_MS,

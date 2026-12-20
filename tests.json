@@ -230,6 +230,45 @@
           }
         }
       ]
+    },
+    {
+      "name": "中途有人加注：奖池变大，后来的人按加注以后余下的领",
+      "hongbao": {
+        "openedAt": "2026-10-24T11:00:00+08:00",
+        "total": 1000
+      },
+      "steps": [
+        {
+          "who": "小明",
+          "input": "kd3.1792810800000.10001.300.k1.rTUjFTk4KdD9lEKVcOqeSgtaEbNgIG8Dk_kVhikvxuyW7surAFyU40dhSK_lsV2z_-MG8oSgktdlt_I2_z443g",
+          "expect": {
+            "settled": 300,
+            "view": {
+              "summary": "1 人领取，共领走 3.00",
+              "data": {
+                "claimed": 1,
+                "amount": 300
+              }
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "raise": 500,
+          "input": "kd3.1792810800000.10002.1200.k1.QppEM7wJPHUEIwpgBjoxJkLjvWQH26Suw4pB-veLCEsOSku-CyRtUarjwp_9Eo-9mHwZVkdx_mrzEPXEuj2JiQ",
+          "expect": {
+            "settled": 1200,
+            "announce": "领走了 12.00",
+            "view": {
+              "summary": "2 人领取，共领走 15.00",
+              "data": {
+                "claimed": 2,
+                "amount": 1500
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

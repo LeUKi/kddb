@@ -9,7 +9,8 @@ import type { Merge } from './live'
 import { mergeCard, mergeLive, mergeState } from './live'
 import type { Held, Slot } from './items'
 import { isLastDig, leftoversOf, outOfPicks } from './items'
-import type { DigResult, Good, Kind, Live, LiveStep, Me, Prize, PublicGame, Shape, State } from './types'
+import { raisedBeyond, raiseWords } from './raise'
+import type { DigResult, Good, Kind, Live, LiveRaise, LiveStep, Me, Prize, PublicGame, Shape, State } from './types'
 import { setMoneyStep } from './types'
 import { money } from './types'
 
@@ -191,7 +192,10 @@ export async function start() {
     // 三方积分红包：数都是多少个最小单位，按它的最小单位写（游戏站的 rules.step 到了以后以它为准）
     setMoneyStep(hongbao.step)
     store.set(hongbaoAtom, hongbao)
-    hb.on('hongbao', next => store.set(hongbaoAtom, next))
+    hb.on('hongbao', next => {
+      store.set(hongbaoAtom, next)
+      checkRaised()
+    })
     hb.on('me', acceptMe)
     const me = await hb.me()
     acceptMe(me)
@@ -223,6 +227,7 @@ export async function start() {
     stopLive?.()
     // 连上（和断了重连上）时按序号补上漏的
     stopLive = api.live(onLive, () => void catchUp())
+    checkRaised()
     window.setInterval(checkWrapUp, 5000)
   } catch (error) {
     setProblem(error)
@@ -319,6 +324,7 @@ function commit(merge: Merge) {
   }
   // 推送、补回来的让奖池分完了（刚打开时就分完的照旧只显示为什么不能挖）
   if (merge.game.over && before && !before.over) gameOver()
+  else if (!merge.game.over && before?.over) resumed(merge.game)
   if (ahead.size === 0) {
     clearTimeout(gapTimer)
     gapTimer = undefined
@@ -389,6 +395,10 @@ function flushLive() {
 function applyLive(messages: Live[]) {
   const game = store.get(gameAtom)
   if (game) commit(mergeLive(game, ahead, messages))
+  const raises = messages.filter((message): message is LiveRaise => message.type === 'raise')
+  // 已经不能挖的人开着收益卡（会截图分享）时不说，提示会压在卡上
+  if (raises.length > 0 && (canGoOn() || store.get(summaryOpenAtom) === null))
+    toast(raiseWords(raises, money, store.get(hongbaoAtom)?.unit ?? 'LDC', raises.some(raise => raise.resumed) && canGoOn()), 'good')
   const uid = store.get(uidAtom)
   if (messages.some(message => message.type === 'drain' && uid !== null && message.uids.includes(uid))) drainedMe()
 }
@@ -430,6 +440,48 @@ function gameOver() {
   }
   store.set(blockedAtom, '奖池已经分完，游戏结束了')
   if (me.digs > 0) showEnd()
+}
+
+/**
+ * 有人加注，分完了停下的局接着开（docs/V3_ITEMS.md §30）：没领的、还有镐子的接着挖；领过的不能再挖。
+ * 下次再分完，照样自动领、弹收益卡。
+ */
+function resumed(game: PublicGame) {
+  autoClaimed = false
+  const me = store.get(meAtom)
+  if (!me || me.status !== 'playing') return
+  if (store.get(blockedAtom)?.startsWith('奖池已经分完'))
+    store.set(blockedAtom, outOfPicks(me) ? `能挖的都用完了${totalOf(me) > 0 ? '，请领取' : ''}` : null)
+  if (!canGoOn()) return
+  endShown = false
+  if (store.get(summaryOpenAtom) === 'end') store.set(summaryOpenAtom, 'button')
+  // 苦力怕从接着开的那一刻重新数
+  if (store.get(creeperAtAtom) !== null && game.rules.creeper) store.set(creeperAtAtom, Date.now() + game.rules.creeper * 1000)
+  toast('有人加注，可以接着挖了', 'good')
+}
+
+/** 没领、还有镐子：局接着开时还能挖 */
+function canGoOn() {
+  const me = store.get(meAtom)
+  return !!me && me.status === 'playing' && !outOfPicks(me)
+}
+
+/** 开着网页的人同时看到红包的奖池变大：随机等几秒再去说，多半等的时候游戏站已经推来了，就不用说。 */
+const RAISE_SPREAD_MS = 6000
+const RAISE_TRIES = 3
+let raiseTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 红包页上的奖池比游戏站的大：请游戏站现在就重新读红包信息（它自己 30 秒才读一次，没人挖的时候不读）。 */
+function checkRaised(tried = 0) {
+  if (!api || raiseTimer !== undefined || !raisedBeyond(store.get(hongbaoAtom)?.pool, store.get(gameAtom))) return
+  raiseTimer = setTimeout(() => {
+    void (async () => {
+      if (raisedBeyond(store.get(hongbaoAtom)?.pool, store.get(gameAtom)))
+        await api?.raised().then(pool => applyLive([pool]), () => {})
+      raiseTimer = undefined
+      if (tried + 1 < RAISE_TRIES) checkRaised(tried + 1)
+    })()
+  }, tried * RAISE_SPREAD_MS + Math.random() * RAISE_SPREAD_MS)
 }
 
 /**
@@ -746,4 +798,6 @@ export function stop() {
   stopLive = null
   clearTimeout(gapTimer)
   gapTimer = undefined
+  clearTimeout(raiseTimer)
+  raiseTimer = undefined
 }

@@ -47,7 +47,7 @@ export function OwnerRules() {
       </div>
     </div>
     <dl className="owner-rows">
-      {ruleRows(game.rules, game.pool, unit).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+      {ruleRows(game.rules, game.pool, unit, game.raised).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
     </dl>
   </div>
 }

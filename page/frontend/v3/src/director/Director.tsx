@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ItemIcon } from '../../../src/ItemIcon'
 import { formatUnits } from '../types'
-import { boomed, coordinate, cursorOf, exportOf, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, textOf, bigOf } from './data'
-import type { Highlight, Replay, ReplayDig } from './data'
-import { acceptCard, acceptCell, askTicket, connectLive, loadReplay, NeedTicket } from './source'
+import { boomed, coordinate, cursorOf, exportOf, feedAt, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, textOf, bigOf } from './data'
+import type { FeedEntry, Highlight, Replay, ReplayDig } from './data'
+import { acceptCard, acceptCell, acceptRaise, askTicket, connectLive, loadReplay, NeedTicket } from './source'
 import { Stage } from './Stage'
 import { Spark, Track } from './Track'
 import type { Focus } from './Stage'
@@ -110,6 +110,13 @@ export function Director() {
         card: message => {
           const current = replayRef.current
           if (current && acceptCard(current, message)) setVersion(value => value + 1)
+        },
+        // 有人加注（§30）：动态多一条，奖池变大
+        raise: message => {
+          const current = replayRef.current
+          if (!current) return
+          acceptRaise(current, message)
+          setVersion(value => value + 1)
         },
         open: () => {
           if (reconnected) void reload()
@@ -219,10 +226,12 @@ export function Director() {
     return <>
       <div className={`d-ticks${mineAll.length ? ' is-following' : ''}`}>
         {highlights.map(item => <i key={`${item.seq}-${item.title}`} className="d-tick" style={{ left: left(item.seq), background: TONE_COLOR[item.tone] }} />)}
+        {/* 加注（§30）：在它后面那一挖之前 */}
+        {(replayRef.current?.raises ?? []).map((raise, index) => <i key={`raise-${index}`} className="d-tick" style={{ left: `${((seqIndex.get(raise.s) ?? 0) / total) * 100}%`, background: TONE_COLOR.gold }} />)}
       </div>
       <div className="d-dots">{mineAll.map(dig => <i key={dig.s} className="d-dot" style={{ left: left(dig.s) }} />)}</div>
     </>
-  }, [highlights, mineAll, seqIndex, len])
+  }, [highlights, mineAll, seqIndex, len, version])
   // 奖池：每一挖之后还剩多少、时间轴上的曲线（整局变了才重算）
   const pool = useMemo(() => {
     const data = replayRef.current
@@ -311,9 +320,7 @@ export function Director() {
   }
 
   // 动态：从第 n 挖往回取最近的几条（不把整局切一遍）
-  const shownFeed: ReplayDig[] = []
-  const source = follow === null ? replay.digs : upto
-  for (let i = (follow === null ? n : upto.length) - 1; i >= 0 && shownFeed.length < FEED_MAX; i--) shownFeed.push(source[i])
+  const shownFeed: FeedEntry[] = follow === null ? feedAt(replay, n, FEED_MAX) : upto.slice(-FEED_MAX).reverse().map(dig => ({ dig }))
   const feedCount = follow === null ? n : upto.length
 
   return <main className="d-page">
@@ -372,7 +379,12 @@ export function Director() {
           <div className="d-tab" role="tabpanel">
             {tab === 'feed' ? <>
               {follow !== null ? <div className="d-only"><span>只看 <b>{followName}</b> 的 {feedCount} 挖</span><button type="button" onClick={() => followPlayer(null)}>看全部</button></div> : null}
-              {shownFeed.length === 0 ? <p className="d-empty">还没有人挖</p> : shownFeed.map(dig => {
+              {shownFeed.length === 0 ? <p className="d-empty">还没有人挖</p> : shownFeed.map(({ dig, raise }) => {
+                if (raise) return <div key={`raise-${raise.s}-${raise.at}-${raise.name}`} className="d-row" onClick={() => goTo(indexOfSeq(raise.s))}>
+                  <ItemIcon kind="emerald" size={22} />
+                  <span><p><b>{raise.name || '有人'}</b> 加注了</p><span className="d-meta">{raise.s > 0 ? `第 ${raise.s} 挖之后` : '第 1 挖之前'} · {clock.format(raise.at)}</span></span>
+                  <span className="d-amount is-up">+{money(raise.amount)}</span>
+                </div>
                 const size = cardSize.get(dig.c) ?? 5
                 return <div key={dig.s} className={`d-row${dig.s === replay.digs[n - 1]?.s ? ' is-now' : ''}`} onClick={() => goTo(indexOfSeq(dig.s))}>
                   <ItemIcon kind={dig.k} size={22} />

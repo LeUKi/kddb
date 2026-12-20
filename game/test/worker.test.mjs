@@ -759,7 +759,7 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
       const player = /** @type {any} */ (storage.map.get(`player:${uid}`));
       assert.equal(list.at(-1).p, player.points + (player.chest ?? 0));
     }
-    assert.equal(storage.map.get("replay:final:4"), text);
+    assert.equal(storage.map.get("replay:final:5"), text);
     // 存起来以后不再重拼（每挖的记录没了也照样给）
     for (const key of [...storage.map.keys()]) if (key.startsWith("log:")) storage.map.delete(key);
     assert.equal(await new MineRoom(storage, tools).replay(ended), text);
@@ -791,6 +791,120 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
     ]));
     amountsOf(digs, players);
     assert.deepEqual(digs.map((dig) => [dig.a, dig.p]), [[9, 19], [undefined, undefined], [-12, 7]]);
+  });
+});
+
+describe("加注（docs/V3_ITEMS.md §30）", () => {
+  const money = (/** @type {number} */ pool, /** @type {number|null} */ raised, /** @type {any[]|null} */ raises) => ({
+    ...info, pool: (pool / 100).toFixed(2), units: { pool, raised, unclaimed: pool }, raises,
+  });
+  const raise = (/** @type {number} */ n, /** @type {string} */ username, /** @type {number|null} */ units) =>
+    ({ n, username, units, at: new Date(NOW + n * 1000).toISOString() });
+  const emeralds = (/** @type {any} */ game) => { game.cards[1].deck = game.cards[1].deck.map(() => "emerald"); };
+
+  it("奖池变大：一笔推一条，说谁加了多少；存下；同一份红包信息再读一遍不会再加", async () => {
+    const storage = memory();
+    const room = new MineRoom(storage, tools);
+    const before = money(10000, 0, []);
+    assert.equal((await room.state(before, 10001, "xiaoming", NOW)).game.raised, undefined);
+    const after = money(16000, 6000, [raise(1, "xiaohong", 5000), raise(2, "xiaogang", 1000)]);
+    await room.raised(after, NOW + 5000);
+    const pushes = room.takeOutbox();
+    assert.deepEqual(pushes, [
+      { type: "raise", seq: 0, name: "xiaohong", amount: 5000, at: NOW + 1000, pool: 16000, left: 16000, over: false },
+      { type: "raise", seq: 0, name: "xiaogang", amount: 1000, at: NOW + 2000, pool: 16000, left: 16000, over: false },
+    ]);
+    await room.raised(after, NOW + 6000);
+    assert.deepEqual(room.takeOutbox(), []);
+    const again = new MineRoom(storage, tools);
+    const { game } = await again.state(after, 10001, "xiaoming", NOW + 7000);
+    assert.deepEqual([game.pool, game.left, game.raised], [16000, 16000, 6000]);
+    assert.deepEqual(again.takeOutbox(), []);
+    // 第三笔只加它自己
+    await again.raised(money(16100, 6100, [...after.raises ?? [], raise(3, "xiaoming", 100)]), NOW + 8000);
+    assert.deepEqual(again.takeOutbox().map((/** @type {any} */ push) => [push.name, push.amount]), [["xiaoming", 100]]);
+  });
+
+  it("对不上是谁加的（红包没公开数量、漏了好几笔）：只说加了多少；不能加注的红包、还没开局的什么也不做", async () => {
+    const room = new MineRoom(memory(), tools);
+    await room.raised(money(12000, null, [raise(1, "xiaohong", null)]), NOW);
+    assert.deepEqual(room.takeOutbox(), []);
+    await room.gameFor(money(10000, 0, []));
+    await room.raised(money(12000, null, [raise(1, "xiaohong", null)]), NOW);
+    assert.deepEqual(room.takeOutbox().map((/** @type {any} */ push) => [push.name, push.amount]), [["", 2000]]);
+    const plain = new MineRoom(memory(), tools);
+    await plain.gameFor(info);
+    await plain.raised(info, NOW);
+    assert.deepEqual(plain.takeOutbox(), []);
+  });
+
+  it("开局以前就有人加注：绿宝石的价照开放时的奖池算，和发红包的表单上写的一样", async () => {
+    const params = { reward: "auto", players: 20 };
+    const plain = await new MineRoom(memory(), tools).gameFor({ ...money(10000, 0, []), params });
+    const raised = await new MineRoom(memory(), tools).gameFor({ ...money(60000, 50000, [raise(1, "xiaohong", 50000)]), params });
+    assert.equal(raised.rules.smallReward, plain.rules.smallReward);
+    assert.equal(raised.pool, 60000);
+    assert.deepEqual(raised.raises, [{ s: 0, name: "xiaohong", amount: 50000, at: NOW + 1000 }]);
+  });
+
+  it("分完了停下，有人加注接着开：能接着挖，领过的不能；苦力怕和不领的人从接着开的那一刻算起", async () => {
+    /** @type {number[]} */
+    const alarms = [];
+    const storage = memory();
+    const room = new MineRoom(storage, { ...tools, alarm: { get: async () => null, set: async (/** @type {number} */ at) => { alarms.push(at); } } });
+    const small = money(20, 0, []);
+    emeralds(await room.gameFor(small));
+    await room.dig(small, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW);
+    const last = await room.dig(small, 10002, "xiaohong", { cardId: 1, index: 1 }, NOW + 1000);
+    assert.equal(last.cell.over, true);
+    assert.equal((await room.claim(small, 10002, "xiaohong", NOW + 2000)).answer.ok, true);
+    const refused = await room.dig(small, 10003, "xiaogang", { cardId: 1, index: 2 }, NOW + 3000);
+    assert.equal(refused.answer.message, "奖池已经分完，游戏结束了");
+    // 能加注的红包分完了不算结束：导播台不给底牌
+    assert.equal(await room.ended(small), false);
+    assert.equal(JSON.parse(await room.replay(small)).seed, undefined);
+    assert.equal(await room.ended({ ...small, raises: null }), true);
+
+    const more = money(1020, 1000, [raise(1, "laoban", 1000)]);
+    const later = NOW + 3600_000;
+    alarms.length = 0;
+    await room.raised(more, later);
+    assert.deepEqual(room.takeOutbox().map((/** @type {any} */ push) => [push.type, push.seq, push.left, push.over, push.resumed]), [["raise", 2, 1000, false, true]]);
+    // 还留着分的 10001 重新排进去：从接着开起 5 分钟
+    assert.equal(storage.map.get("hold:10001"), 1);
+    assert.deepEqual(alarms, [later + 300_000]);
+    assert.equal((await room.alarm(more, later + 299_000)).drained.length, 0);
+    assert.deepEqual((await room.alarm(more, later + 300_000)).drained, [10001]);
+    assert.equal((await room.dig(more, 10003, "xiaogang", { cardId: 1, index: 2 }, later + 301_000)).answer.ok, true);
+    const claimed = await room.dig(more, 10002, "xiaohong", { cardId: 1, index: 3 }, later + 302_000);
+    assert.equal(claimed.answer.message, "你已经领取了，这一局不能再挖了");
+  });
+
+  it("红包结束以后才读到最后一笔：奖池对上，局不再开；导播台整份带着每一笔", async () => {
+    const room = new MineRoom(memory(), tools);
+    const small = money(10, 0, []);
+    emeralds(await room.gameFor(small));
+    await room.dig(small, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW);
+    const ended = { ...money(110, 100, [raise(1, "laoban", 100)]), status: /** @type {const} */ ("ended") };
+    await room.raised(ended, NOW + 5000);
+    const replay = JSON.parse(await room.replay(ended));
+    assert.deepEqual([replay.over, replay.pool, replay.left], [true, 110, 100]);
+    assert.deepEqual(replay.raises, [{ s: 1, name: "laoban", amount: 100, at: NOW + 1000 }]);
+    assert.equal((await room.gameFor(ended)).over, true);
+  });
+
+  it("断线补漏：有过加注的局另带现在的奖池", async () => {
+    const room = new MineRoom(memory(), tools);
+    const before = money(10000, 0, []);
+    emeralds(await room.gameFor(before));
+    await room.dig(before, 10001, "xiaoming", { cardId: 1, index: 0 }, NOW);
+    assert.deepEqual(await room.since(before, 10001, "xiaoming", 1, NOW), { messages: [] });
+    const after = money(11000, 1000, [raise(1, "laoban", 1000)]);
+    await room.raised(after, NOW + 1000);
+    const pool = { type: "pool", seq: 1, pool: 11000, left: 10990, over: false };
+    assert.deepEqual(await room.since(after, 10001, "xiaoming", 1, NOW + 2000), { messages: [pool] });
+    const missed = /** @type {any} */ (await room.since(after, 10001, "xiaoming", 0, NOW + 2000));
+    assert.deepEqual([missed.messages.length, missed.messages[0].type, missed.messages[1]], [2, "cell", pool]);
   });
 });
 
