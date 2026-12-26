@@ -30,6 +30,6 @@ console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, blob4 AS cac
 console.log("挖：answer / click 是中间那一份的中位数；slow_tenth 是最慢一成的份里的中位数；own_p90 是中间那一份自己的第九成");
 console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, SUM(double1 * _sample_interval) AS digs,
   ${mid("double2", DIGS)} AS answer, ${mid("double2", DIGS, 0.9)} AS slow_tenth, ${mid("double3", DIGS)} AS own_p90,
-  ${mid("double4", `toUInt32(if(double4 > 0, double1 * _sample_interval, 0))`)} AS click,
+  ${mid("double4", `toUInt32(if(double4 > 0, double1 * _sample_interval, 0.0))`)} AS click,
   SUM(double5 * _sample_interval) AS over_http, SUM(double6 * _sample_interval) AS retried, SUM(double7 * _sample_interval) AS dropped
   ${from} AND blob1 = 'dig' GROUP BY version, pointer ORDER BY digs DESC LIMIT 40`));

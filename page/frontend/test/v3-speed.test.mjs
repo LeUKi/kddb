@@ -73,13 +73,14 @@ test('一下都没挖成的：重说、断线照样发', () => {
 })
 
 test('挖：几下、中位数、第九成、点下去到翻开；切走一次发一回新的', () => {
-  const { speed, said } = make()
+  const { speed, said, clock } = make()
   for (const ms of [300, 320, 310, 900, 330]) speed.answered(ms, ms === 900)
   for (const ms of [1000, 1010, 1020]) speed.revealed(ms)
   speed.retried()
   speed.dropped()
   speed.flush()
   speed.flush()
+  clock.now += 1000
   speed.answered(200, false)
   speed.flush()
   assert.deepEqual(said.map(one => one.dig), [
@@ -89,8 +90,9 @@ test('挖：几下、中位数、第九成、点下去到翻开；切走一次�
 })
 
 test('一次打开最多发 20 回；认不出是哪一版的（开发包）不发', () => {
-  const { speed, said } = make()
+  const { speed, said, clock } = make()
   for (let i = 0; i < 50; i++) {
+    clock.now += 1000
     speed.answered(300, false)
     speed.flush()
   }
