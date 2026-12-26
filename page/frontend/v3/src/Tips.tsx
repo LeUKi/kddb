@@ -6,7 +6,7 @@ import { ItemIcon } from '../../src/ItemIcon'
 import { aimInfo, torchHoverAtom, torchWords } from './aim'
 import { useCooling } from './Hud'
 import { aimWhat, confirmWords, hasMouse, SLOT_ICONS, SLOT_NAMES } from './items'
-import { aimAtom, aimedCardAtom, creeperShownAtom, dialogAtom, heldAtom, itemsVersionAtom, meAtom, putDown } from './state'
+import { aimAtom, aimedCardAtom, creeperShownAtom, dialogAtom, heldAtom, itemsVersionAtom, meAtom, putDown, workingAtom } from './state'
 
 /**
  * 电脑上跟着指针的小提示（docs/V3_ITEMS.md §5）：指到火把上说颜色的意思，指到宝库上说还能开几次，
@@ -69,10 +69,14 @@ export function StepBar() {
   const creeper = useAtomValue(creeperShownAtom)
   const version = useAtomValue(itemsVersionAtom)
   const setDialog = useSetAtom(dialogAtom)
+  const working = useAtomValue(workingAtom)
   if (!held || creeper) return null
   let line = aimWhat(held, version)
   let tone = ''
-  if (aim && card) {
+  if (working) {
+    line = '正在用…'
+    tone = ' is-ready'
+  } else if (aim && card) {
     const info = aimInfo(held, card, aim.index, me)
     line = info.ok ? `${info.words}，${confirmWords(hasMouse())}` : info.words
     tone = info.ok ? ' is-ready' : ' is-bad'

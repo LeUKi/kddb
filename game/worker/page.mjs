@@ -21,3 +21,18 @@ export async function pageFrom(response, hbOrigin) {
   headers.delete("etag");
   return new Response(withSdkFrom(await response.text(), hbOrigin), { status: 200, headers });
 }
+
+/**
+ * 发网页时带上一个 nonce（<meta name="kddb-nonce">）：打开时少等一趟 GET /nonce。它只能用一次、两分钟过期，
+ * 所以网页不能再缓存。不是 200 的网页原样给。
+ * @param {Response} response @param {() => Promise<string>} make
+ */
+export async function withPageNonce(response, make) {
+  if (response.status !== 200 || !(response.headers.get("content-type") ?? "").startsWith("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("etag");
+  headers.set("cache-control", "no-store");
+  const html = (await response.text()).replace("</title>", `</title>\n    <meta name="kddb-nonce" content="${await make()}" />`);
+  return new Response(html, { status: 200, headers });
+}

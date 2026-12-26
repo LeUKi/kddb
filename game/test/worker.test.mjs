@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { fromBase64url, makeNonce, makeTicket, nonceValid, NONCE_TTL_MS, readTicket, toBase64url, verifyIdentity } from "../worker/auth.mjs";
+import { fromBase64url, makeNonce, makeTicket, nonceValid, NONCE_TTL_MS, PAGE_NONCE, readTicket, toBase64url, verifyIdentity } from "../worker/auth.mjs";
 import { MineRoom } from "../worker/room.mjs";
 import { signVoucher } from "../shared/voucher.mjs";
-import { pageFrom, SDK_URL, withSdkFrom } from "../worker/page.mjs";
+import { pageFrom, SDK_URL, withPageNonce, withSdkFrom } from "../worker/page.mjs";
 import { inScope, outOfScope } from "../worker/scope.mjs";
 import { LivePushes, PUSH_EVERY_MS } from "../worker/push.mjs";
 import { EMOTE_GAP_MS, FLUSH_MS, FOLLOW_MAX, PresenceRoom, SLOT_PX, STALE_MS, SWEEP_MS, SWEEP_QUIET_MS } from "../worker/presence.mjs";
@@ -1367,5 +1367,24 @@ describe("在场：指针、谁在看、表情（docs/V3_ITEMS.md §20）", () =
     room.join(b, { uid: 2, name: "b" }, NOW);
     flush();
     assert.deepEqual(take(b), [{ hi: "s1", w: [["old", 1, "a", 1]], P: [] }]);
+  });
+});
+
+describe("网页带着 nonce 发出去", () => {
+  const html = '<head><title>矿洞夺宝</title></head>';
+  it("插一个 meta，不再缓存；令牌用它换票据时按 PAGE_NONCE 认，当成红包的不认", async () => {
+    const nonce = await makeNonce("k", PAGE_NONCE, NOW);
+    const out = await withPageNonce(new Response(html, { headers: { "content-type": "text/html", etag: '"a"', "cache-control": "public, max-age=0, must-revalidate" } }), async () => nonce);
+    const text = await out.text();
+    assert.equal(/<meta name="kddb-nonce" content="([^"]+)" \/>/.exec(text)?.[1], nonce);
+    assert.equal(out.headers.get("cache-control"), "no-store");
+    assert.equal(out.headers.get("etag"), null);
+    assert.equal(await nonceValid("k", PAGE_NONCE, nonce, NOW + 1000), true);
+    assert.equal(await nonceValid("k", "hb1", nonce, NOW + 1000), false);
+    assert.equal(await nonceValid("k", PAGE_NONCE, await makeNonce("k", "hb1", NOW), NOW + 1000), false);
+  });
+  it("404、别的类型原样给", async () => {
+    const missing = new Response("x", { status: 404, headers: { "content-type": "text/html" } });
+    assert.equal(await withPageNonce(missing, async () => "n"), missing);
   });
 });

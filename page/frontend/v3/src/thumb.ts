@@ -119,6 +119,15 @@ export function image(path: string) {
   return img.complete && img.naturalWidth > 0 ? img : null
 }
 
+/**
+ * 一打开就把画地图要的贴图先下好（二十来个，约 25 KB）：以前等整局到了、画第一帧时才去要，
+ * 第一次看到的地图是灰格子，过一趟来回才有贴图，图一批批到时整张地图还要重画几遍。
+ */
+export function warmImages() {
+  for (const path of new Set([STONE, ...Object.values(GROUNDS), ...Object.values(ICONS), PLANKS, RAIL, RAIL_CORNER, SCULK, TRADER,
+    'textures/block/torch.png', 'textures/block/redstone_torch.png', 'inventory/copper_torch.png'])) image(path)
+}
+
 /** 缺图时登记一下，图到了再画一次。 */
 export function whenImages(listener: () => void) {
   waiting.add(listener)

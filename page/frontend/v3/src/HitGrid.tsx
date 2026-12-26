@@ -37,8 +37,10 @@ export const HitGrid = memo(function HitGrid({ card, diggable, held, peeks, open
   const pending = useAtomValue(pendingAtom)
   const side = cellPx(card.size)
   const style = {
-    left: card.x * SLOT_PX - CARD_PX / 2,
-    top: card.y * SLOT_PX - CARD_PX / 2,
+    left: 0,
+    top: 0,
+    // 换卡时同一层挪过去：用 transform，浏览器不重排、也不算布局跳动（这一层本来就看不见）
+    transform: `translate(${card.x * SLOT_PX - CARD_PX / 2}px, ${card.y * SLOT_PX - CARD_PX / 2}px)`,
     width: CARD_PX,
     height: CARD_PX,
     padding: PAD,

@@ -35,6 +35,10 @@ export const rulesAtom = atom(get => get(gameAtom)?.rules ?? null)
 export const meAtom = atom<Me | null>(null)
 export const hasMeAtom = atom(get => get(meAtom) !== null)
 export const blockedAtom = atom<string | null>(null)
+/** 实时连接断了一会儿还没接上：别人挖的暂时看不到（自己照样能挖） */
+export const lineLostAtom = atom(false)
+/** 点了确认、还没回音的道具或那一笔交易：按钮上马上说正在办 */
+export const workingAtom = atom<{ item: string; cardId?: number; index?: number } | null>(null)
 /** 什么时候（本机时间，毫秒）能把下一格发出去：收到的时刻加上游戏站给的 coolingMs，提早一个来回（pace.ts） */
 export const readyAtAtom = atom(0)
 export const hongbaoAtom = atom<HbHongbao | null>(null)
@@ -218,6 +222,7 @@ export async function start() {
     }
     api = new GameApi(hongbao.id)
     api.onSlow = () => toast('网络有点慢，正在重试')
+    api.onLost = lost => store.set(lineLostAtom, lost)
     const state = await api.hello().catch(error => {
       if (error instanceof ApiError && error.status === 403) {
         store.set(problemAtom, error.message)
@@ -611,8 +616,11 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
     return false
   }
   using = true
+  store.set(workingAtom, { item, ...body })
+  // 点下去马上有反应：响一声、点的那一格先晃着，不等游戏站回答
+  if (!digs) play('click')
   const cell = body.cardId !== undefined && body.index !== undefined ? key(body.cardId, body.index) : null
-  if (digs && cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
+  if (cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
   try {
     if (digs && wait > 0) await later(wait)
     if (flint) play('fuse')
@@ -670,7 +678,6 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
     else if (item === 'ender') play('chest')
     else if (item === 'table') play('enchant')
     else if (item === 'key') play('vault')
-    else if (item === 'torch' || item === 'potion' || item === 'map') play('click')
     if (answer.peek) {
       store.set(peekedAtom, { cell: key(answer.peek.cardId, answer.peek.index), at: Date.now() })
       // 藏宝图：镜头飞到那一格
@@ -692,7 +699,8 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
     return false
   } finally {
     using = false
-    if (digs && cell) store.set(pendingAtom, value => {
+    store.set(workingAtom, null)
+    if (cell) store.set(pendingAtom, value => {
       const next = { ...value }
       delete next[cell]
       return next
@@ -714,6 +722,8 @@ let trading = false
 export async function trade(cardId: number, index: number, scratch = false) {
   if (!api || trading) return false
   trading = true
+  store.set(workingAtom, { item: scratch ? 'scratch' : 'trade', cardId, index })
+  play('click')
   try {
     const before = store.get(meAtom)
     const answer = await api.use({ item: scratch ? 'scratch' : 'trade', cardId, index })
@@ -734,7 +744,6 @@ export async function trade(cardId: number, index: number, scratch = false) {
       if (answer.trade.made && answer.text) toast(answer.text, 'good')
     }
     if (answer.prize) {
-      play('click')
       store.set(scratchAtom, { cardId, kind: answer.prize.kind, count: answer.prize.count, amount: answer.prize.amount, full: answer.prize.full, text: answer.text ?? '' })
     }
     return true
@@ -743,6 +752,7 @@ export async function trade(cardId: number, index: number, scratch = false) {
     return false
   } finally {
     trading = false
+    store.set(workingAtom, null)
     store.set(armedAtom, null)
   }
 }

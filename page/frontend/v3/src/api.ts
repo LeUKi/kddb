@@ -28,6 +28,10 @@ const LIVE_BEAT_MS = 50_000
  */
 export const TRY_MS = [5000, 5000, 8000]
 const sleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms) })
+/** 网页带来的 nonce 管两分钟（auth.mjs NONCE_TTL_MS），打开这么久以后就不用它了 */
+const PAGE_NONCE_FRESH_MS = 90_000
+/** 断了这么久还没接上才说（发版、换网络多半一两秒就接上了） */
+export const LOST_AFTER_MS = 4000
 /** 重连前认人失败，过这么久再试（不频繁去问红包站）。 */
 const REHELLO_MS = 5 * 60_000
 
@@ -59,10 +63,36 @@ export class GameApi {
     return this.helloing
   }
 
+  /** 发网页时带来的 nonce（game/worker/page.mjs withPageNonce）：只用一次，快过期（两分钟）的不用。 */
+  private pageNonce() {
+    if (typeof document === 'undefined' || performance.now() > PAGE_NONCE_FRESH_MS) return null
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="kddb-nonce"]')
+    meta?.remove()
+    return meta?.content || null
+  }
+
   private async helloOnce(): Promise<State> {
+    const brought = this.pageNonce()
+    if (brought) {
+      try {
+        return await this.helloWith(brought)
+      } catch (error) {
+        // 等他点“允许”超过两分钟、游戏站正在换版本：照旧要一个新的再来一次（不会再问他）
+        if (!(error instanceof ApiError) || error.status !== 401 || !this.asked) throw error
+      }
+    }
     const { nonce } = await this.raw<{ nonce: string }>('GET', 'nonce')
+    return this.helloWith(nonce)
+  }
+
+  /** 红包站给过令牌了（之后的 401 是游戏站说的，能换个 nonce 再来） */
+  private asked = false
+
+  private async helloWith(nonce: string): Promise<State> {
+    this.asked = false
     const identity = await hb.identity({ nonce })
     if (!identity.identified) throw new ApiError(401, identity.message ?? identityWords[identity.reason] ?? '身份确认失败，稍后再试')
+    this.asked = true
     const answer = await this.raw<State & { ticket: string; uid: number; keyed?: true }>('POST', 'hello', undefined, `Bearer ${identity.token}`)
     this.ticket = answer.ticket
     this.ticketAt = Date.now()
@@ -112,6 +142,8 @@ export class GameApi {
   readonly trips = new RoundTrips()
   /** 没等到回答、正要再说一遍时叫一声 */
   onSlow: (() => void) | null = null
+  /** 连上过的实时连接断了一会儿还没接上（true）、又接上了（false） */
+  onLost: ((lost: boolean) => void) | null = null
 
   /** 能办事的那条实时连接（收到 ready 以后才有）。 */
   private line: { send: (text: string) => boolean; drop: () => void } | null = null
@@ -272,6 +304,12 @@ export class GameApi {
    */
   live(onMessage: (message: Live) => void, catchUp: () => void, { seq, onState }: { seq?: () => number | null; onState?: (state: State) => void } = {}) {
     let readyTimer: ReturnType<typeof setTimeout> | undefined
+    let lostTimer: ReturnType<typeof setTimeout> | undefined
+    const found = () => {
+      clearTimeout(lostTimer)
+      lostTimer = undefined
+      this.onLost?.(false)
+    }
     const line = {
       send: (text: string) => conn.send(text),
       drop: () => {
@@ -279,6 +317,8 @@ export class GameApi {
         conn.drop()
       },
     }
+    let opened = false
+    let stopped = false
     // rpc=1：这条连接上还要办事；seq：手上到第几条，漏的由房间直接发下来（连上以后不用再问一次）
     const conn = this.socket('live', () => {
       const at = seq?.()
@@ -301,13 +341,19 @@ export class GameApi {
         } else onMessage(message)
       }
     }, () => {
+      opened = true
+      found()
       clearTimeout(readyTimer)
       readyTimer = setTimeout(catchUp, READY_WAIT_MS)
     }, () => {
       clearTimeout(readyTimer)
       this.hangUp()
+      // 从来没连上过的（网络不让用 WebSocket）不说：他一直走 HTTP，挖得好好的
+      if (opened && !stopped) lostTimer ??= setTimeout(() => this.onLost?.(true), LOST_AFTER_MS)
     }, 0, true)
     return () => {
+      stopped = true
+      found()
       clearTimeout(readyTimer)
       this.hangUp()
       conn.close()

@@ -132,7 +132,19 @@ function unlock() {
 export function installSound() {
   window.addEventListener('pointerdown', unlock, { capture: true, passive: true })
   window.addEventListener('keydown', unlock, { capture: true })
-  prefetch()
+}
+
+let warmed = false
+/**
+ * 地图出来以后、网页闲下来再下全部声音（501 KB、36 个）：以前一进网页就下，和认人、整局抢带宽。
+ * 第一次点按（unlock）照旧马上全下、全解码，所以第一声不会丢。
+ */
+export function warmSounds() {
+  if (warmed) return
+  warmed = true
+  const idle = (window as { requestIdleCallback?: (run: () => void, options?: { timeout: number }) => void }).requestIdleCallback
+  if (idle) idle(prefetch, { timeout: 3000 })
+  else window.setTimeout(prefetch, 1000)
 }
 
 /** 放一个音效；静音、还没点过、网页在后台时什么都不做。delay 是过多少毫秒再放。 */

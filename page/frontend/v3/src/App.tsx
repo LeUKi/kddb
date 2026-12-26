@@ -5,8 +5,8 @@ import { Guide, GUIDE_SEEN } from './Guide'
 import { OwnerCard, ownerSeenKey } from './Owner'
 import { BottomBar, Rules, TopBar } from './Hud'
 import { MapView } from './MapView'
-import { installSound } from './sound'
-import { gameAtom, hasMeAtom, hongbaoAtom, meAtom, phaseAtom, problemAtom, rulesAtom, signIn, start, store, summaryOpenAtom, toastAtom } from './state'
+import { installSound, warmSounds } from './sound'
+import { gameAtom, hasMeAtom, hongbaoAtom, lineLostAtom, meAtom, phaseAtom, problemAtom, rulesAtom, signIn, start, store, summaryOpenAtom, toastAtom } from './state'
 import { SummaryCard } from './Summary'
 import { ItemDialogs } from './Dialogs'
 
@@ -71,6 +71,10 @@ export function App() {
     void start()
   }, [])
 
+  useEffect(() => {
+    if (phase !== 'starting') warmSounds()
+  }, [phase])
+
   // 素材路径跟着网页走（线上在 /v3/ 下，开发包里在根上）
   useEffect(() => {
     document.documentElement.style.setProperty('--stone', `url("${new URL('assets/minecraft/1.21.4/textures/block/stone.png', document.baseURI)}")`)
@@ -122,5 +126,8 @@ function Toast() {
     const timer = window.setTimeout(() => setShown(null), 3200)
     return () => window.clearTimeout(timer)
   }, [toast])
-  return shown ? <div className={`toast tone-${shown.tone}`} role="status" key={shown.id}>{shown.text}</div> : null
+  // 没有别的话要说时，断线的这句一直在，接上了自己没
+  const lost = useAtomValue(lineLostAtom)
+  if (!shown) return lost ? <div className="toast" role="status" key="lost">连接断了，正在重连…</div> : null
+  return <div className={`toast tone-${shown.tone}`} role="status" key={shown.id}>{shown.text}</div>
 }

@@ -10,9 +10,9 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { signVoucher } from "../shared/voucher.mjs";
-import { makeNonce, makeTicket, nonceValid, readTicket, TICKET_TTL_MS, verifyIdentity } from "./auth.mjs";
 import { keyOf, Pace, readAsk } from "./act.mjs";
-import { pageFrom } from "./page.mjs";
+import { makeNonce, makeTicket, nonceValid, PAGE_NONCE, readTicket, TICKET_TTL_MS, verifyIdentity } from "./auth.mjs";
+import { pageFrom, withPageNonce } from "./page.mjs";
 import { BOT_BASE, BOT_DIGS_MAX, botKeyValid } from "./bots.mjs";
 import { PresenceRoom, SWEEP_QUIET_MS } from "./presence.mjs";
 import { LivePushes } from "./push.mjs";
@@ -66,7 +66,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/v3") return Response.redirect(`${url.origin}/v3/${url.search}`, 301);
-    if (url.pathname === "/v3/") return pageFrom(await env.ASSETS.fetch(request), env.HB_ORIGIN);
+    if (url.pathname === "/v3/")
+      return withPageNonce(await pageFrom(await env.ASSETS.fetch(request), env.HB_ORIGIN), () => makeNonce(env.TICKET_KEY, PAGE_NONCE, Date.now()));
     if (!url.pathname.startsWith("/v3/api/")) return env.ASSETS.fetch(request);
     if (request.method === "OPTIONS")
       return withCors(request, env, new Response(null, {
@@ -298,7 +299,10 @@ export class MineObject extends DurableObject {
           now,
         });
         if (!identity) return json({ message: "认不出你，请重新打开矿洞夺宝" }, 401);
-        if (!identity.nonce || !(await nonceValid(this.env.TICKET_KEY, hongbao, identity.nonce, now)) || !(await this.room.takeNonce(identity.nonce, now)))
+        // 两种 nonce：GET /nonce 要的（写着红包），网页里带来的（PAGE_NONCE，发网页时还不知道是哪个红包）。
+        // 令牌里本来就写着红包，每个红包各记用过的，所以网页带来的也只能在一个红包里换一次票据
+        const known = identity.nonce && ((await nonceValid(this.env.TICKET_KEY, hongbao, identity.nonce, now)) || (await nonceValid(this.env.TICKET_KEY, PAGE_NONCE, identity.nonce, now)));
+        if (!identity.nonce || !known || !(await this.room.takeNonce(identity.nonce, now)))
           return json({ message: "这次认人过期了，请重新打开矿洞夺宝" }, 401);
         const uid = Number(identity.sub);
         const name = identity.username;

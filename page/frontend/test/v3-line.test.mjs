@@ -294,3 +294,73 @@ test('网络恢复、回到前台：正等着重连的马上连；认人失败�
     Object.assign(globalThis, { addEventListener, removeEventListener })
   }
 })
+
+test('断了 4 秒还没接上才说断线，接上了就收回；从来没连上过的不说', async () => {
+  const { mine, stop } = await opened()
+  const said = []
+  mine.onLost = lost => said.push(lost)
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    // 发版那种断一下：一秒内接上，不说
+    sockets.at(-1).end.peer.close(1006)
+    mock.timers.tick(1000)
+    await until(() => sockets.length === 2 && ready(sockets[1]))
+    mock.timers.tick(api.LOST_AFTER_MS)
+    assert.equal(said.includes(true), false)
+    blocked = true
+    sockets.at(-1).end.peer.close(1006)
+    for (let n = 0; n < 5; n++) {
+      mock.timers.tick(1000)
+      await new Promise(resolve => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(said.at(-1), true)
+    assert.equal(said.filter(Boolean).length, 1)
+    blocked = false
+    const { length } = sockets
+    mock.timers.tick(30_000)
+    await until(() => sockets.length > length && ready(sockets.at(-1)))
+    assert.equal(said.at(-1), false)
+    stop()
+    // 不让用 WebSocket 的网络
+    blocked = true
+    const never = mine.live(() => {}, () => {})
+    said.length = 0
+    for (let n = 0; n < 10; n++) {
+      mock.timers.tick(1000)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(said.includes(true), false)
+    never()
+  } finally {
+    blocked = false
+    mock.timers.reset()
+  }
+})
+
+test('网页自带 nonce：打开时不再单独要；同一个再用一次不认，自己换一个，不多问红包站以外的事', async () => {
+  sockets = []
+  game = await station()
+  const html = '<head><title>矿洞夺宝</title></head>'
+  game.env.ASSETS = { fetch: async () => new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', etag: '"a"' } }) }
+  const page = await game.fetch('../')
+  assert.equal(page.headers.get('cache-control'), 'no-store')
+  const nonce = /name="kddb-nonce" content="([^"]+)"/.exec(await page.text())[1]
+  const asked = []
+  const real = game.fetch
+  game.fetch = (path, init) => { asked.push(path.split('?')[0]); return real(path, init) }
+  let metas = 0
+  globalThis.document = { querySelector: () => { metas += 1; return { content: nonce, remove() {} } } }
+  try {
+    const mine = new api.GameApi('hb1')
+    await mine.hello()
+    assert.deepEqual(asked, ['hello'])
+    assert.equal(mine.uid, 10001)
+    asked.length = 0
+    await new api.GameApi('hb1').hello()
+    assert.deepEqual(asked, ['hello', 'nonce', 'hello'])
+    assert.equal(metas, 2)
+  } finally {
+    delete globalThis.document
+  }
+})

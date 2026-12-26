@@ -8,7 +8,7 @@ import { TraderFace } from './Faces'
 import { STALL_AWNING, STALL_DROP } from './paint'
 import { armedWords, gainWords, GOOD_ICONS, GOOD_NAMES, GOOD_UNITS, haveOf, PRIZE_ICONS, rowBlocked, STALLS, ticketBlocked } from './shop'
 import type { Scratch } from './state'
-import { armedAtom, creeperShownAtom, gameAtom, heldAtom, meAtom, putDown, scratchAtom, store, toast, trade, tradedAtom, unveil } from './state'
+import { armedAtom, creeperShownAtom, gameAtom, heldAtom, meAtom, putDown, scratchAtom, store, toast, trade, tradedAtom, unveil, workingAtom } from './state'
 import type { Good, Me, PublicCard, PublicShop, TradeRow } from './types'
 import { money } from './types'
 
@@ -51,7 +51,11 @@ export function Stall({ card }: { card: PublicCard & { shop: PublicShop } }) {
     return () => document.removeEventListener('pointerdown', cancel, true)
   }, [on])
 
+  const working = useAtomValue(workingAtom)
+  /** 点了确认、还没回音的那一行（那一张） */
+  const waiting = working?.cardId === card.id && (working.item === 'trade' || working.item === 'scratch') ? working.index : null
   const tap = (index: number, blocked: string | null) => {
+    if (waiting !== null) return
     if (!me || me.status !== 'playing') return toast('你已经领取了，不能再交易')
     if (blocked) return setArmed(null)
     if (on === index) return void trade(card.id, index, shop.type === 'scratch')
@@ -84,7 +88,7 @@ export function Stall({ card }: { card: PublicCard & { shop: PublicShop } }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: 同上
             : <button key={index} type="button" className={`stall-ticket${on === index ? ' is-on' : ''}${blocked ? ' is-off' : ''}`}
               aria-label={`第 ${index + 1} 张刮刮卡${blocked ? `，${blocked}` : ''}`} aria-disabled={!!blocked} onClick={() => tap(index, blocked)}>
-              {blocked ? <small>{blocked}</small> : on === index ? <small className="is-sure">确认</small> : <b>?</b>}
+              {blocked ? <small>{blocked}</small> : on === index ? <small className="is-sure">{waiting === index ? '稍等…' : '确认'}</small> : <b>?</b>}
             </button>
         })}
       </div>
@@ -98,7 +102,7 @@ export function Stall({ card }: { card: PublicCard & { shop: PublicShop } }) {
             <i className="stall-arrow" aria-hidden="true" />
             <Thing pair={row.get} me={me} />
             <span className="stall-go">
-              <span>{blocked ?? (on === index ? '确认' : info.verb)}</span>
+              <span>{blocked ?? (waiting === index ? '稍等…' : on === index ? '确认' : info.verb)}</span>
               {row.left > 0 ? <small>{info.left} {row.left} {info.unit}</small> : null}
             </span>
             {floating?.index === index ? <span key={floating.at} className="stall-up" aria-hidden="true">{gainWords(floating)}</span> : null}

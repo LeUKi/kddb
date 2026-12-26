@@ -39,6 +39,8 @@ function same(/** @type {string} */ a, /** @type {string} */ b) {
   return diff === 0;
 }
 
+/** 网页里带来的 nonce 签的是它，不是红包编号（红包编号里不会有 *，两种不会混）。 */
+export const PAGE_NONCE = "*page";
 /** nonce 两分钟内有效；用没用过由这个红包的游戏记着。 */
 export const NONCE_TTL_MS = 2 * 60 * 1000;
 /** 票据两小时，过期网页再走一遍 hello。 */
