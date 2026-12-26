@@ -126,6 +126,8 @@ let autoClaimed = false
 /** 自动领取连着几次没拿到凭证；最多自己再试几次 */
 let claimMisses = 0
 const CLAIM_AGAIN = 5
+/** 等着再领一次的那个定时器：局接着开了、又能挖了、已经拿到凭证了就不用它 */
+let claimAgain: ReturnType<typeof setTimeout> | undefined
 /** 结束时的弹窗每次打开网页只弹一次 */
 let endShown = false
 
@@ -462,6 +464,8 @@ function gameOver() {
  */
 function resumed(game: PublicGame) {
   autoClaimed = false
+  clearTimeout(claimAgain)
+  claimMisses = 0
   const me = store.get(meAtom)
   if (!me || me.status !== 'playing') return
   if (store.get(blockedAtom)?.startsWith('奖池已经分完'))
@@ -617,10 +621,11 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
   }
   using = true
   store.set(workingAtom, { item, ...body })
-  // 点下去马上有反应：响一声、点的那一格先晃着，不等游戏站回答
+  // 点下去马上有反应，不等游戏站回答：响一声，那一格一圈金边（workingAtom）。pendingAtom 只记真的在挖的：
+  // 望远镜、火把等着的时候他可能取消了去挖别的格
   if (!digs) play('click')
   const cell = body.cardId !== undefined && body.index !== undefined ? key(body.cardId, body.index) : null
-  if (cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
+  if (digs && cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
   try {
     if (digs && wait > 0) await later(wait)
     if (flint) play('fuse')
@@ -700,7 +705,7 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
   } finally {
     using = false
     store.set(workingAtom, null)
-    if (cell) store.set(pendingAtom, value => {
+    if (digs && cell) store.set(pendingAtom, value => {
       const next = { ...value }
       delete next[cell]
       return next
@@ -791,13 +796,16 @@ export async function claim(auto = false) {
     const answer = await api.claim().catch(error => {
       // 自动领的没拿到凭证（网断了）：过一会儿自己再来，以前就这么放下了，要他自己发现再点
       if (auto && ++claimMisses <= CLAIM_AGAIN) {
-        window.setTimeout(() => {
+        clearTimeout(claimAgain)
+        claimAgain = setTimeout(() => {
           autoClaimed = false
-          void claim(true)
+          // 等的时候有人加注、他又买到了镐子：还能挖，不替他领
+          if (store.get(blockedAtom) !== null) void claim(true)
         }, 10_000 * claimMisses)
       }
       throw error
     })
+    clearTimeout(claimAgain)
     claimMisses = 0
     setMe(answer.me)
     if (!answer.ok) {
@@ -840,6 +848,7 @@ function checkWrapUp() {
 }
 
 export function stop() {
+  clearTimeout(claimAgain)
   stopLive?.()
   stopLive = null
   clearTimeout(gapTimer)

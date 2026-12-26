@@ -17,8 +17,12 @@ export class ApiError extends Error {
 const TICKET_FRESH_MS = 110 * 60_000
 /** 实时连接上办一件事最多等这么久，等不到就拿同一把钥匙走 HTTP 再说一遍（游戏站只办一次）。 */
 export const ANSWER_WAIT_MS = 4000
-/** 连上以后这么久没说“可以办事了”（以前的游戏站、它一时补不了漏的）：照旧自己去补漏，办事走 HTTP。 */
+/** 补漏可能带回整局（几千格的压缩后几十 KB），慢网上要下好几秒：多等一会儿再当连接不通。 */
+export const SINCE_WAIT_MS = 15_000
+/** 连上以后这么久一声没有（以前的游戏站）：照旧自己去补漏，办事走 HTTP。 */
 export const READY_WAIT_MS = 2500
+/** 说过 hi、还没说“可以办事了”：漏的正在路上，最多等这么久再自己去补漏。 */
+export const READY_LONG_MS = 20_000
 /** 闲了这么久才断的，是中间的代理掐断的：以后的连接发心跳（平台自动回，不叫醒房间）。 */
 const IDLE_CUT_MS = 60_000
 const LIVE_BEAT_MS = 50_000
@@ -165,7 +169,7 @@ export class GameApi {
       const timer = setTimeout(() => {
         done(null)
         if (this.line === line) line.drop()
-      }, ANSWER_WAIT_MS)
+      }, name === 'since' ? SINCE_WAIT_MS : ANSWER_WAIT_MS)
       this.waiting.set(id, done)
       if (!line.send(JSON.stringify({ id, ...(k ? { k } : {}), do: name, in: body }))) done(null)
     })
@@ -194,7 +198,7 @@ export class GameApi {
     if (method === 'GET') return this.call<T>(method, path)
     if (asked && !answer) this.onSlow?.()
     // 一格只能挖一次，再说一遍不会多挖；别的要游戏站认得钥匙才敢再说（不然药水会喝两瓶）
-    const out = await this.insist<T>(path, { ...body, k }, name === 'dig' || this.keyed)
+    const out = await this.insist<T>(path, { ...body, k }, name === 'dig' || this.keyed, asked && !answer)
     if (!asked && this.tries === 1) this.trips.add(performance.now() - sentAt)
     if (answer) void this.ask('auth', { ticket: this.ticket })
     return out
@@ -203,11 +207,14 @@ export class GameApi {
   /** 上一次 insist 说了几遍 */
   private tries = 0
 
-  /** 走 HTTP 说到有回答为止（最多三遍，again 是 false 时只说一遍）；回答是“不行”的照旧抛出去。 */
-  private async insist<T>(path: string, body: object | undefined, again: boolean): Promise<T> {
+  /** 走 HTTP 说到有回答为止（最多三遍，again 是 false 时只说一遍）；回答是“不行”的照旧抛出去。said：在实时连接上说过一遍了。 */
+  private async insist<T>(path: string, body: object | undefined, again: boolean, said = false): Promise<T> {
     for (let tries = 1; ; tries++) {
       try {
-        const out = await this.call<T>('POST', path, body, again ? TRY_MS[tries - 1] : undefined)
+        // 道具再说一遍走另一个地址：退回以前的游戏站没有它，回 404，不会再用一次（挖和领取说几遍都一样）
+        const repeat = path === 'use' && (said || tries > 1)
+        const out = await this.call<T>('POST', repeat ? `again/${path}` : path, body, again ? TRY_MS[tries - 1] : undefined)
+          .catch(error => { throw repeat && error instanceof ApiError && error.status === 404 ? new ApiError(-1, '连不上矿洞，检查一下网络') : error })
         this.tries = tries
         return out
       } catch (error) {
@@ -331,10 +338,16 @@ export class GameApi {
       }
       for (const message of liveMessages(text)) {
         const { type } = message as { type: string }
-        if (type === 'state') onState?.((message as unknown as { state: State }).state)
+        if (type === 'hi') {
+          // 房间在了、正在读漏的那些：慢网上要下好几秒，别急着自己再要一份整局
+          this.keyed = true
+          clearTimeout(readyTimer)
+          readyTimer = setTimeout(catchUp, READY_LONG_MS)
+        } else if (type === 'state') onState?.((message as unknown as { state: State }).state)
         else if (type === 'ready') {
           clearTimeout(readyTimer)
           this.line = line
+          this.keyed = true
           // 换了一条路：以前量的来回（HTTP 的）不算数了
           this.trips.clear()
           if ((message as unknown as { behind?: true }).behind || !seq || seq() === null) catchUp()
@@ -344,7 +357,11 @@ export class GameApi {
       opened = true
       found()
       clearTimeout(readyTimer)
-      readyTimer = setTimeout(catchUp, READY_WAIT_MS)
+      readyTimer = setTimeout(() => {
+        // 不会在连接上办事的游戏站（退回以前那一版了）：它不认钥匙，道具别再说第二遍
+        this.keyed = false
+        catchUp()
+      }, READY_WAIT_MS)
     }, () => {
       clearTimeout(readyTimer)
       this.hangUp()
@@ -404,9 +421,10 @@ export class GameApi {
       if (!this.ticket || Date.now() - this.ticketAt > TICKET_FRESH_MS) {
         try {
           await this.hello()
-        } catch {
-          retry(REHELLO_MS, false)
-          return
+        } catch (error) {
+          // 只是网络不通、游戏站出错：照常退避；认不出人才等 5 分钟
+          if (error instanceof ApiError && error.status !== 401 && error.status !== 403) return retry()
+          return retry(REHELLO_MS, false)
         }
         if (closed) return
       }
@@ -436,6 +454,8 @@ export class GameApi {
         heardAt = Date.now()
         delay = 1000
         silent = false
+        // 每条连接各看各的：游戏站可能退回了不回心跳的那一版
+        ponged = false
         if (heartbeat) beat = setInterval(() => {
           if (ponged && silent) return drop()
           silent = true

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MineRoom } from '../../../game/worker/room.mjs'
-import { onTime, RoundTrips, sendableAt } from '../v3/src/pace.ts'
+import { EARLY_MS, onTime, RoundTrips, sendableAt } from '../v3/src/pace.ts'
 
 const NOW = Date.parse('2026-12-26T12:00:00+08:00')
 const info = { id: 'hb', status: 'active', paused: false, unit: 'LDC', pool: '100.00', params: { interval: 3, initialChances: 20, creeper: 0 }, openedAt: new Date(NOW - 1000).toISOString(), deadlineAt: null }
@@ -46,4 +46,10 @@ test('早到一点：等够了自己再发一次；早很多的、别人先挖�
   calls = 0
   assert.equal((await onTime(send(c), sleep)).ok, false)
   assert.equal(calls, 1)
+})
+
+test('只量到一次很慢的：最多提早 EARLY_MS，早到了自己还能再发', () => {
+  const trips = new RoundTrips()
+  trips.add(1800)
+  assert.equal(trips.lead, EARLY_MS)
 })

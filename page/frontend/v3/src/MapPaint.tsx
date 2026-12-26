@@ -9,7 +9,7 @@ import type { Glow } from './MapCanvas'
 import { FarMap, glowOf, glowSprite, PAINT_EVERY_MS } from './MapCanvas'
 import type { Fresh, Live, Look } from './paint'
 import { focusSprite, freshMs, paintCard, paintFlash } from './paint'
-import { pendingAtom, store } from './state'
+import { pendingAtom, store, workingAtom } from './state'
 import { whenImages } from './thumb'
 import type { Kind, PublicCard } from './types'
 
@@ -295,8 +295,10 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
         let renders = 0
         let starved = false
         const started = performance.now()
-        const room = () => !switched && renders < RENDERS_PER_FRAME && (renders === 0 || performance.now() - started < RENDER_BUDGET_MS)
+        // 当前卡不等：挖卡那一级它一直是现画的，没有存着的，缩小的第一帧会糊一下、或者贴出挖开以前的样子
+        const room = (current: boolean) => current || (!switched && renders < RENDERS_PER_FRAME && (renders === 0 || performance.now() - started < RENDER_BUDGET_MS))
         const pendings = byCard(store.get(pendingAtom))
+        const working = store.get(workingAtom)
         const freshes = byCard(p.fresh)
         for (const card of visible) {
           const left = card.x * SLOT_PX - CARD_PX / 2
@@ -338,6 +340,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
               held: interactive ? p.held : null, preview: interactive ? p.preview : null,
               peeked: peeked ? { index: peeked.index, at: peeked.at } : null,
               fizzle: fizzle ? { index: fizzle.index, at: fizzle.at } : null,
+              working: interactive && working?.cardId === card.id ? working.index ?? null : null,
               entrance: entrance ? { start: entrance.start, land: entrance.land, edge: entrance.edge } : null,
             }
             ctx.save()
@@ -352,7 +355,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
           let entry = cache.current.get(card.id)
           // 缺贴图的不算旧：图到了 watchImages 会把它扔掉重画，不用每帧再试（一张图下不到时会一直画下去）
           const stale = !entry || entry.key !== key || (settled && entry.res !== res)
-          if (stale && (settled || !entry || entry.key !== key) && room()) {
+          if (stale && (settled || !entry || entry.key !== key) && room(current)) {
             renders += 1
             entry = render(card, look, key, res, entry)
           } else if (stale) starved = true
@@ -480,6 +483,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
     watchImages()
     // 正在挖的格子只有画布和点格子那一层用：直接听，不带着整个地图的网页部分重算
     const offPending = store.sub(pendingAtom, request)
+    const offWorking = store.sub(workingAtom, request)
     paintNow.current = request
     repaint.current = request
     request()
@@ -488,6 +492,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
       offY()
       offScale()
       offPending()
+      offWorking()
       stopImages.current?.()
       cancelAnimationFrame(frame.current)
       frame.current = 0

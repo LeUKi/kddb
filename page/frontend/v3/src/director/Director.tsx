@@ -6,7 +6,7 @@ import type { LiveCell } from '../types'
 import { formatUnits } from '../types'
 import { boomed, coordinate, cursorOf, exportOf, feedAt, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, oneAtATime, textOf, bigOf } from './data'
 import type { FeedEntry, Highlight, Replay, ReplayDig } from './data'
-import { acceptCard, acceptCell, acceptRaise, askTicket, connectLive, loadReplay, NeedTicket } from './source'
+import { acceptCard, acceptCell, acceptHeld, acceptRaise, askTicket, connectLive, loadReplay, NeedTicket } from './source'
 import { Stage } from './Stage'
 import { Spark, Track } from './Track'
 import type { Focus } from './Stage'
@@ -77,11 +77,29 @@ export function Director() {
     // 同一时间只读一份整局：读的时候来的推送先攒着，读回来按序号接上；又有别的要重读的，读完再读一次。以前每条接
     // 不上的推送各读一份，人多时读回来又旧了，停不下来（2026-12-17 一个导播台 90 分钟读了 6 千份、1.2 GB）
     let held: LiveCell[] = []
+    /** 连着几次没读到整局 */
+    let misses = 0
     const reload = oneAtATime(async () => {
       const fresh = await loadReplay(hongbao, ticketRef.current).catch(() => null)
       const queue = held
       held = []
-      if (!fresh || cancelled) return false
+      if (cancelled) return false
+      if (!fresh) {
+        const current = replayRef.current
+        if (!current) return false
+        const { over } = current
+        const before = current.digs.length
+        held = acceptHeld(current, queue)
+        if (current.digs.length > before) {
+          setVersion(value => value + 1)
+          if (nRef.current === before && playingRef.current) stepTo(current.digs.length)
+        }
+        if (current.over && !over) finish()
+        // 还差几挖、或者差结束后的整份：过几秒再读，不等下一条推送（可能没有下一条了）
+        else if ((held.length > 0 || current.over) && misses++ < 5) setTimeout(() => { if (!cancelled) void reload.go() }, 5000)
+        return false
+      }
+      misses = 0
       const atEdge = nRef.current === (replayRef.current?.digs.length ?? 0)
       const { over } = fresh
       const gap = queue.map(message => acceptCell(fresh, message)).includes('gap')

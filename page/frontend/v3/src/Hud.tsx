@@ -4,7 +4,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { ItemIcon } from '../../src/ItemIcon'
 import { TraderFace } from './Faces'
 import { mutedAtom, play, setMuted } from './sound'
-import { blockedAtom, chestNoteAtom, claim, claimingAtom, creeperShownAtom, digIntervalAtom, heldAtom, focusRequestAtom, gameAtom, hongbaoAtom, jpTargetAtom, itemsVersionAtom, meAtom, openDirector, readyAtAtom, settledAtom, slowUntilAtom, summaryOpenAtom, totalOf } from './state'
+import { blockedAtom, chestNoteAtom, claim, claimingAtom, creeperShownAtom, digIntervalAtom, heldAtom, focusRequestAtom, gameAtom, hongbaoAtom, jpTargetAtom, itemsVersionAtom, lineLostAtom, meAtom, openDirector, readyAtAtom, settledAtom, slowUntilAtom, summaryOpenAtom, totalOf } from './state'
 import { madeWords, outOfPicks } from './items'
 import { money, unitsOf } from './types'
 import { crystalPercent, eyeStatus, openSpecial } from './eye'
@@ -93,13 +93,14 @@ export function useIsCooling() {
   const shows = interval > 1 || slowed
   /** 已经等完的那一次 */
   const [done, setDone] = useState(0)
+  const cooling = shows && readyAt > done && readyAt > Date.now()
   useEffect(() => {
-    const wait = readyAt - Date.now()
-    if (!shows || wait <= 0) return
-    const timer = window.setTimeout(() => setDone(readyAt), wait)
+    if (!cooling) return
+    // 画完到这里时可能已经等完了：也要排这一下，不然没有人再叫它重算，卡一直暗着
+    const timer = window.setTimeout(() => setDone(readyAt), Math.max(0, readyAt - Date.now()))
     return () => window.clearTimeout(timer)
-  }, [shows, readyAt])
-  return shows && readyAt > done && readyAt > Date.now()
+  }, [cooling, readyAt])
+  return cooling
 }
 
 /** 上面一条：我的奖励和领取（机会、冷却和盾牌在工具条上，Toolbar.tsx）。 */
@@ -207,6 +208,7 @@ export function BottomBar() {
   const setFocus = useSetAtom(focusRequestAtom)
   const setSummary = useSetAtom(summaryOpenAtom)
   const jpTarget = useAtomValue(jpTargetAtom)
+  const lost = useAtomValue(lineLostAtom)
   if (!game) return null
   const unit = hongbao?.unit ?? 'LDC'
   const status = eyeStatus(game.cards, game.rules.eyeEvery)
@@ -218,7 +220,7 @@ export function BottomBar() {
     <div className="game-info">
       <span className="info-line">
         <span>奖池还剩 <b><Tween value={game.left} format={money} /></b> {unit}</span>
-        <span className="info-people">{game.stats.players} 人在挖 · {game.stats.claimed} 人已领</span>
+        <span className="info-people" role={lost ? 'status' : undefined}>{lost ? '连接断了，正在重连…' : `${game.stats.players} 人在挖 · ${game.stats.claimed} 人已领`}</span>
       </span>
       <Deadline deadlineAt={game.deadlineAt} wrapUpAt={game.wrapUpAt} over={game.over} />
       {eye.kind === 'special' ? <button type="button" className="eye-status is-treasure" onClick={() => setFocus({ cardId: eye.card.id, at: Date.now() })}><ItemIcon kind="eye" size={14} />{regionName(eye.card)}开了，点这里过去</button>

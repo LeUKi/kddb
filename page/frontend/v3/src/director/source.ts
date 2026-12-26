@@ -91,6 +91,11 @@ export function acceptCell(replay: Replay, message: LiveCell): 'ok' | 'gap' | 's
   return 'ok'
 }
 
+/** 整局没读到：攒着的推送先接在手上这份后面，接不上的退回来，留着等下一次读。 */
+export function acceptHeld(replay: Replay, held: LiveCell[]) {
+  return held.filter(message => acceptCell(replay, message) === 'gap')
+}
+
 /** 推送来的一笔加注（§30）：记下，奖池变大。 */
 export function acceptRaise(replay: Replay, message: LiveRaise) {
   replay.raises = [...(replay.raises ?? []), { s: message.seq, name: message.name, amount: message.amount, at: message.at }]

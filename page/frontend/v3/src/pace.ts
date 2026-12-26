@@ -20,9 +20,9 @@ export class RoundTrips {
     this.list = []
   }
 
-  /** 能提早多少毫秒；还没量到就不提早。 */
+  /** 能提早多少毫秒；还没量到就不提早。最多提早 EARLY_MS：只量到一次很慢的时，早到了 onTime 还能自己再发一次。 */
   get lead() {
-    return this.list.length === 0 ? 0 : Math.max(0, Math.min(...this.list) - MARGIN_MS)
+    return this.list.length === 0 ? 0 : Math.min(EARLY_MS, Math.max(0, Math.min(...this.list) - MARGIN_MS))
   }
 }
 

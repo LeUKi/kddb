@@ -129,6 +129,15 @@ test('推送：接着的放上，长出的卡记第几挖，接不上的要重�
   assert.equal(replay.over, true)
 })
 
+test('整局没读到：攒着的先接在手上这份后面，接不上的留着', () => {
+  const replay = replayOf([dig(1, 1, 1, 0, 'emerald')])
+  const cell = (seq, more = {}) => ({ type: 'cell', seq, cardId: 1, index: seq, cell: { kind: 'emerald', uid: 3, name: 'momo', at: T0 + seq * 1000 }, newCard: null, text: '', left: 8000, over: false, stats: replay.stats, ...more })
+  assert.deepEqual(source.acceptHeld(replay, [cell(1), cell(2), cell(3), cell(5)]).map(message => message.seq), [5])
+  assert.equal(replay.digs.length, 3)
+  assert.deepEqual(source.acceptHeld(replay, [cell(4, { over: true })]), [])
+  assert.equal(replay.over, true)
+})
+
 test('奖池跟着时间轴：新局每挖记了的是准的；以前结束的局按手上的估（约）；以前还在进行的局拖回去不知道', () => {
   // 新局：每挖带 l
   const exact = replayOf([dig(1, 1, 1, 0, 'emerald', { l: 9990 }), dig(2, 2, 1, 1, 'emerald', { l: 9980 })], { left: 9980 })

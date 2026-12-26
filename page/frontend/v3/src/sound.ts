@@ -137,11 +137,13 @@ export function installSound() {
 let warmed = false
 /**
  * 地图出来以后、网页闲下来再下全部声音（501 KB、36 个）：以前一进网页就下，和认人、整局抢带宽。
- * 第一次点按（unlock）照旧马上全下、全解码，所以第一声不会丢。
+ * 第一次点按（unlock）照旧马上全下、全解码。挖和点的声音不等闲下来：地图一出来他就可能点，那时才下，慢网上第一声
+ * 会晚过 LATE_MS、不响。
  */
 export function warmSounds() {
   if (warmed) return
   warmed = true
+  if (!muted) for (const file of [...SOUNDS.dig.files, ...SOUNDS.click.files]) void (context ? load(file) : fetchBytes(file))
   const idle = (window as { requestIdleCallback?: (run: () => void, options?: { timeout: number }) => void }).requestIdleCallback
   if (idle) idle(prefetch, { timeout: 3000 })
   else window.setTimeout(prefetch, 1000)

@@ -79,6 +79,8 @@ export interface Live {
   peeked: { index: number; at: number } | null
   /** 打火石没点着的那一格（飘一句“没点着”） */
   fizzle: { index: number; at: number } | null
+  /** 道具用在这一格，等游戏站回答 */
+  working: number | null
   /** 新长出来：start（Date.now()）以后 land 毫秒落地，格子从 edge 那边翻出来 */
   entrance: { start: number; land: number; edge: Direction } | null
 }
@@ -500,8 +502,7 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         busy = true
         floats.push({ x, y, side, text: '没点着', color: '#ffb4a8', t: (now - live.fizzle.at) / 1300 })
       }
-      // 插火把、望远镜这些没有镐子，只亮金边
-      if (digging && (!held || held === 'flint' || held.startsWith('pick-'))) {
+      if (digging) {
         // 正在挖：镐子来回挥（.32 秒一下，绕右下角转）
         const size = Math.round(iconSize * 0.92)
         const swing = reduced ? 0 : easeInOut(((now / 320) % 2) < 1 ? (now / 320) % 1 : 1 - (now / 320) % 1)
@@ -558,6 +559,12 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         ctx.lineWidth = 2
         ctx.strokeRect(x + 1, y + 1, side - 2, side - 2)
       }
+    }
+    // 道具正用在这一格：等回答时一圈金边，画在预览上面，什么格子都一样
+    if (live?.working === index) {
+      ctx.strokeStyle = GOLD
+      ctx.lineWidth = 3
+      ctx.strokeRect(x + 1.5, y + 1.5, side - 3, side - 3)
     }
     ctx.restore()
   })
@@ -824,7 +831,7 @@ function paintTorch(ctx: CanvasRenderingContext2D, x: number, y: number, size: n
   ctx.fillStyle = light
   ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
   ctx.restore()
-  const img = kind === 'green' ? image(INV.copperTorch) : kind === 'red' ? need(TEX.redstoneTorch) : need(TEX.torch)
+  const img = kind === 'green' ? need(INV.copperTorch) : kind === 'red' ? need(TEX.redstoneTorch) : need(TEX.torch)
   if (!img) return
   ctx.save()
   ctx.globalAlpha *= alpha

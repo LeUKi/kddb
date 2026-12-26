@@ -6,14 +6,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ts = createRequire(import.meta.url)('typescript')
 const STUB = {
-  react: `let cells = [], at = 0; const effects = []
-    export const __begin = () => { at = 0; effects.length = 0 }
+  react: `let cells = [], at = 0, dirty = false; const effects = []
+    export const __begin = own => { cells = own; at = 0; dirty = false; effects.length = 0 }
+    export const __dirty = () => dirty
     export const __effects = () => { for (const run of effects.splice(0)) run() }
     export const useRef = value => (cells[at] ??= { current: value }, cells[at++])
     export const useEffect = (run, deps) => { const k = at++, last = cells[k]; if (!last || !deps || deps.some((dep, i) => dep !== last.deps[i])) { cells[k] = { deps }; effects.push(run) } }
-    export const useLayoutEffect = useEffect, memo = part => part, useState = first => [first, () => {}], useMemo = make => make(), useCallback = run => run`,
-  'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx',
-  jotai: `export * from 'jotai/vanilla'; export const useAtom = () => [], useAtomValue = () => {}, useSetAtom = () => () => {}`,
+    export const useState = first => { const own = cells, k = at++; own[k] ??= { value: first }; return [own[k].value, next => { if (own[k].value !== next) { own[k].value = next; dirty = true } }] }
+    export const useLayoutEffect = useEffect, memo = part => part, useMemo = make => make(), useCallback = run => run`,
+  'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx, Fragment = 0',
+  jotai: `export * from 'jotai/vanilla'; export const useAtom = () => [], useAtomValue = atom => globalThis.paintLabStore?.get(atom), useSetAtom = () => () => {}`,
   // state.ts 顺着引进来的组件要的，这里不画它们
   'motion/react': 'export const motion = {}, AnimatePresence = 0, animate = () => {}, useMotionValue = value => value, useReducedMotion = () => false, useTransform = () => {}',
 }
@@ -95,6 +97,22 @@ const react = await import('react')
 const { MapPaint } = await import('../v3/src/MapPaint.tsx')
 export const camera = await import('../v3/src/camera.ts')
 export const state = await import('../v3/src/state.ts')
+globalThis.paintLabStore = state.store
+
+/** 一个只有钩子的组件：重算一次，画完隔 commitMs 再跑它的 effect（浏览器先画、后跑）。 */
+export function hook(use) {
+  const cells = []
+  return {
+    dirty: () => react.__dirty(),
+    render(commitMs = 0) {
+      react.__begin(cells)
+      const out = use()
+      clock.now += commitMs
+      react.__effects()
+      return out
+    },
+  }
+}
 
 const value = at => {
   const listeners = []
@@ -106,9 +124,10 @@ export function mount(input) {
   const pointed = { current: { hover: null, pressed: null } }
   const repaint = { current() {} }
   const element = new Canvas()
+  const cells = []
   const show = change => {
     input = { ...input, ...change }
-    react.__begin()
+    react.__begin(cells)
     MapPaint({ input, pointed, repaint, x, y, scale, onClick() {}, onPointerMove() {}, onPointerLeave() {} }).props.ref.current = element
     react.__effects()
   }

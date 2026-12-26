@@ -133,6 +133,10 @@ test('以前的游戏站（不说 ready）：2.5 秒后自己补漏，挖走 HTT
     const { http } = game.count
     assert.equal((await mine.dig(1, 4)).ok, true)
     assert.deepEqual([game.count.http - http, game.count.messages], [1, 0])
+    // hello 时认钥匙、现在退回了不认的那一版：道具没等到回答也不说第二遍
+    flaky('use', ['lost', 'lost'])
+    await assert.rejects(patiently(mine.use({ item: 'potion' })), /连不上矿洞/)
+    assert.equal(game.count.paths.filter(path => path === 'use').length, 1)
     stop()
   } finally {
     mock.timers.reset()
@@ -363,4 +367,120 @@ test('网页自带 nonce：打开时不再单独要；同一个再用一次不�
   } finally {
     delete globalThis.document
   }
+})
+
+test('网络不通时换票据失败：网络一恢复就重连，不等 5 分钟', async () => {
+  const listeners = {}
+  const { addEventListener, removeEventListener } = globalThis
+  globalThis.addEventListener = (type, run) => { listeners[type] = run }
+  globalThis.removeEventListener = type => { delete listeners[type] }
+  const beats = async () => { for (let n = 0; n < 50; n++) await new Promise(resolve => setImmediate(resolve)) }
+  try {
+    const { mine, stop } = await opened()
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      mine.ticketAt = 1
+      flaky('nonce', ['dead'])
+      sockets.at(-1).end.peer.close(1006)
+      mock.timers.tick(1000)
+      await beats()
+      assert.equal(sockets.length, 1)
+      listeners.online()
+      for (let n = 0; n < 20 && sockets.length < 2; n++) { await beats(); await new Promise(resolve => setImmediate(resolve)) }
+      assert.equal(sockets.length, 2)
+    } finally { mock.timers.reset() }
+    stop()
+  } finally { Object.assign(globalThis, { addEventListener, removeEventListener }) }
+})
+
+test('道具再说的那一遍走 again/use：以前的游戏站回 404，不会再用一次；挖格子照旧', async () => {
+  blocked = true
+  try {
+    const { mine, stop } = await opened()
+    stop()
+    const asked = []
+    const real = game.fetch
+    game.fetch = (path, init) => {
+      asked.push(path.split('?')[0])
+      if (path.startsWith('again/')) return Promise.resolve(new Response('{"message":"没有这个接口"}', { status: 404 }))
+      return real(path, init)
+    }
+    flaky('use', ['lost'])
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      await assert.rejects(patiently(mine.use({ item: 'potion' })), /连不上矿洞/)
+      assert.deepEqual(asked, ['use', 'again/use'])
+      asked.length = 0
+      flaky('dig', ['lost'])
+      assert.equal((await patiently(mine.dig(1, 9))).ok, true)
+      assert.deepEqual(asked, ['dig', 'dig'])
+    } finally { mock.timers.reset() }
+  } finally { blocked = false }
+})
+
+test('漏的多、网又慢：说过 hi 就等着，不自己再要一份整局；一直没下文才去补漏', async () => {
+  sockets = []
+  game = await station()
+  const { greet } = Object.getPrototypeOf(game.object)
+  // 只说 hi，漏的还在路上
+  Object.getPrototypeOf(game.object).greet = async socket => { socket.send('{"type":"hi","rpc":1}') }
+  const mine = new api.GameApi('hb1')
+  await mine.hello()
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    let caught = 0
+    const stop = mine.live(() => {}, () => { caught += 1 }, { seq: () => 0 })
+    await until(() => sockets.at(-1)?.said.length === 1)
+    mock.timers.tick(api.READY_WAIT_MS * 2)
+    assert.equal(caught, 0)
+    mock.timers.tick(api.READY_LONG_MS)
+    assert.equal(caught, 1)
+    stop()
+  } finally {
+    mock.timers.reset()
+    Object.getPrototypeOf(game.object).greet = greet
+  }
+})
+
+test('补漏带着整局，等得比办事久：4 秒没下完不断开', async () => {
+  const { mine, stop } = await opened()
+  sockets.at(-1).deaf = true
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const asked = mine.since(0)
+    await until(() => game.count.messages === 1)
+    mock.timers.tick(api.ANSWER_WAIT_MS * 2)
+    assert.equal(sockets.length, 1)
+    assert.equal(sockets[0].readyState, 1)
+    mock.timers.tick(api.SINCE_WAIT_MS)
+    assert.ok((await asked).messages || (await asked).state)
+  } finally {
+    mock.timers.reset()
+  }
+  stop()
+})
+
+test('学会发心跳以后退回不回心跳的那一版：好好的连接不断开', async () => {
+  const { stop } = await opened()
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
+  try {
+    mock.timers.tick(170_000)
+    sockets.at(-1).end.peer.close(1006)
+    mock.timers.tick(1000)
+    await until(() => sockets.length === 2 && ready(sockets[1]))
+    mock.timers.tick(51_000)
+    assert.ok(sockets[1].said.includes('pong'))
+    sockets.at(-1).end.peer.close(1006)
+    mock.timers.tick(1000)
+    await until(() => sockets.length === 3 && ready(sockets[2]))
+    sockets.at(-1).end.peer.onHear = () => {}
+    for (let n = 0; n < 20; n++) {
+      mock.timers.tick(30_000)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(sockets.length, 3)
+  } finally {
+    mock.timers.reset()
+  }
+  stop()
 })
