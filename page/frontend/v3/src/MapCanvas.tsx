@@ -153,11 +153,18 @@ export class FarMap {
   private boxKey = ''
   private box: Area = { minX: 0, maxX: 0, minY: 0, maxY: 0 }
   private drawn = new Map<number, PublicCard | null>()
+  private cardsGeometry = ''
   private glowDrawn = { geometry: '', glows: new Map<number, string>() }
   private sprites: { key: string; made: Map<Glow, HTMLCanvasElement | null> } = { key: '', made: new Map() }
   private unit = 10
-  /** 贴图缺了：图到了要整块重画 */
-  missing = false
+  /** 画的时候贴图还没到齐的卡；贴图到了（arrived）只补画它们，不整张重画 */
+  private partial = new Set<number>()
+  /** 又有贴图到了（MapPaint 里设）：还有没到齐的卡就补画一次 */
+  arrived = false
+  /** 要不要为到了的贴图补画 */
+  get due() {
+    return this.arrived && this.partial.size > 0
+  }
 
   /** 按卡的范围和画面大小定位置和清晰度；变了返回 true（三块都要重画）。 */
   layout(cards: PublicCard[], view: Viewport, ratio: number) {
@@ -190,18 +197,21 @@ export class FarMap {
     const context = element?.getContext('2d')
     if (!element || !context) return
     const pixels = this.pixels()
-    if (element.width !== pixels.width || element.height !== pixels.height || this.missing) {
-      element.width = pixels.width
-      element.height = pixels.height
+    // 范围、清晰度变了（位置都变了）：整块重来
+    const geometry = `${pixels.width}x${pixels.height}@${this.left},${this.top},${this.scale}`
+    if (geometry !== this.cardsGeometry) {
+      this.cardsGeometry = geometry
+      reopen(element, context, pixels)
       this.drawn.clear()
-      this.missing = false
+      this.partial.clear()
     }
     const { left, top, scale } = this
-    let missing = false
+    const arrived = this.arrived
+    this.arrived = false
     for (const card of cards) {
       const hide = card.id === skip
       const before = this.drawn.get(card.id)
-      if (hide ? before === null : before === card) continue
+      if ((hide ? before === null : before === card) && !(arrived && !hide && this.partial.has(card.id))) continue
       const x = (card.x * SLOT_PX - CARD_PX / 2 - left) * scale
       const y = (card.y * SLOT_PX - CARD_PX / 2 - top) * scale
       context.clearRect(x - 1, y - 1, CARD_PX * scale + 2, CARD_PX * scale + 2)
@@ -209,10 +219,10 @@ export class FarMap {
         this.drawn.set(card.id, null)
         continue
       }
-      if (!drawCard(context, card, x, y, scale)) missing = true
+      if (drawCard(context, card, x, y, scale)) this.partial.delete(card.id)
+      else this.partial.add(card.id)
       this.drawn.set(card.id, card)
     }
-    this.missing = missing
   }
 
   /** 发光的卡（藏着眼的、没挖完的宝藏、越富越亮）：光变了的那一圈清掉重画 */

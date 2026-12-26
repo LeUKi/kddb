@@ -106,6 +106,14 @@ export function image(path: string) {
       waiting.clear()
       for (const listener of listeners) listener()
     }
+    // 没下到（网络断了一下）：过一会儿再要，最多两次；还不行就一直用底色，不再重画
+    let tries = 0
+    const failed = img
+    img.onerror = () => {
+      if (tries >= 2) return
+      tries += 1
+      setTimeout(() => { failed.src = `${new URL(BASE + path, document.baseURI).href}?retry=${tries}` }, tries * 3000)
+    }
     images.set(path, img)
   }
   return img.complete && img.naturalWidth > 0 ? img : null

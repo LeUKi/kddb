@@ -190,12 +190,36 @@ function icon(ctx: CanvasRenderingContext2D, kind: Kind | 'pickaxe', x: number, 
   return true
 }
 
-/** 一段文字，宽不过 max 时截断加省略号。 */
-function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
-  if (ctx.measureText(text).width <= max) return text
-  let cut = text
-  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1)
-  return `${cut}…`
+const fitted = new Map<string, string>()
+/** 一段文字，宽不过 max 时截断加省略号；同样的字、同样的宽只量一次（当前卡每帧都要写二三十个名字）。 */
+function fit(ctx: CanvasRenderingContext2D, text: string, max: number, font: string) {
+  const key = `${font}|${Math.round(max * 10)}|${text}`
+  let cut = fitted.get(key)
+  if (cut !== undefined) return cut
+  cut = text
+  if (ctx.measureText(text).width > max) {
+    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1)
+    cut = `${cut}…`
+  }
+  if (fitted.size > 2000) fitted.clear()
+  fitted.set(key, cut)
+  return cut
+}
+
+/** 刚挖开的一格画多久：自己的弹一下、飘的字 1.6 秒，岩浆吞掉的 2.4 秒，别人的一圈光 1.2 秒 */
+export const MINE_MS = 1600
+export const BURN_MS = 2400
+export const FLASH_MS = 1200
+/** 这一格还在动多久（毫秒）：过了就是普通的格子，不用再画。 */
+export const freshMs = (item: Fresh, burn: boolean) => (burn ? BURN_MS : item.mine ? MINE_MS : FLASH_MS)
+
+/** 别人刚挖开的一格：一圈光淡出（age 是挖开以后多少毫秒）。坐标和 paintCard 一样是卡的局部坐标。 */
+export function paintFlash(ctx: CanvasRenderingContext2D, card: Pick<PublicCard, 'size'>, index: number, age: number) {
+  const { x, y, side } = cellBox(card, index)
+  ctx.save()
+  ctx.globalAlpha *= 1 - easeOut(age / FLASH_MS)
+  glowRect(ctx, x - 1, y - 1, side + 2, side + 2, 2, '#f5e7cf88', 18, '#f5e7cf', 2)
+  ctx.restore()
 }
 
 /** 格子上飘的字里道具的短名 */
@@ -351,7 +375,7 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         alpha = p
       }
     }
-    const recent = fresh && !waiting && now - fresh.at < 2400 && !reduced ? fresh : null
+    const recent = fresh && !waiting && now - fresh.at < freshMs(fresh, !!cell?.burn) && !reduced ? fresh : null
     if (recent) busy = true
     ctx.save()
     if (flip !== 1 || alpha !== 1) {
@@ -403,20 +427,15 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         if (!icon(ctx, cell.kind, ix, iy, size)) complete = false
       }
       if (look.names) {
-        ctx.font = `${mine ? 650 : 400} 9px ${FONT}`
+        const font = `${mine ? 650 : 400} 9px ${FONT}`
+        ctx.font = font
         ctx.fillStyle = mine ? '#f3cc8f' : '#aeb6bb'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'alphabetic'
-        ctx.fillText(fit(ctx, mine ? '我' : cell.name, side * 0.9), x + side / 2, y + side - 2 - 2.5)
+        ctx.fillText(fit(ctx, mine ? '我' : cell.name, side * 0.9, font), x + side / 2, y + side - 2 - 2.5)
       }
       // 别人刚挖开的：一圈光淡出
-      if (recent && !recent.mine && now - recent.at < 1200) {
-        const fade = 1 - easeOut((now - recent.at) / 1200)
-        ctx.save()
-        ctx.globalAlpha *= fade
-        glowRect(ctx, x - 1, y - 1, side + 2, side + 2, 2, '#f5e7cf88', 18, '#f5e7cf', 2)
-        ctx.restore()
-      }
+      if (recent && !recent.mine) paintFlash(ctx, card, index, now - recent.at)
       if (recent?.mine && recent.result && now - recent.at < 1600) {
         const text = floatText(recent.result)
         if (text) floats.push({ x, y, side, text, color: recent.result.amount < 0 ? '#ff9c8a' : '#b4f0a8', t: (now - recent.at) / 1600 })
@@ -481,7 +500,8 @@ export function paintCard(ctx: CanvasRenderingContext2D, card: PublicCard, look:
         busy = true
         floats.push({ x, y, side, text: '没点着', color: '#ffb4a8', t: (now - live.fizzle.at) / 1300 })
       }
-      if (digging) {
+      // 插火把、望远镜这些没有镐子，只亮金边
+      if (digging && (!held || held === 'flint' || held.startsWith('pick-'))) {
         // 正在挖：镐子来回挥（.32 秒一下，绕右下角转）
         const size = Math.round(iconSize * 0.92)
         const swing = reduced ? 0 : easeInOut(((now / 320) % 2) < 1 ? (now / 320) % 1 : 1 - (now / 320) % 1)

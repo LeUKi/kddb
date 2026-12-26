@@ -30,7 +30,10 @@ export const itemsVersionAtom = atom(get => get(gameAtom)?.rules.items ?? 0)
 export const craftTorchesAtom = atom(get => get(gameAtom)?.rules.craftTorches ?? 1)
 export const digIntervalAtom = atom(get => get(gameAtom)?.rules.digInterval ?? 1)
 export const hasGameAtom = atom(get => get(gameAtom) !== null)
+/** 这一局的规则：推送来了也还是同一份（整局换了才变），只要规则的组件订阅它 */
+export const rulesAtom = atom(get => get(gameAtom)?.rules ?? null)
 export const meAtom = atom<Me | null>(null)
+export const hasMeAtom = atom(get => get(meAtom) !== null)
 export const blockedAtom = atom<string | null>(null)
 /** 什么时候（本机时间，毫秒）能把下一格发出去：收到的时刻加上游戏站给的 coolingMs，提早一个来回（pace.ts） */
 export const readyAtAtom = atom(0)

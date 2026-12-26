@@ -10,15 +10,15 @@ import { areaOf as viewArea, CARD_PX, hintPlace, slotsOnScreen, withToolbar, cam
 import type { Flight, Point } from './PearlFlight'
 import { cardAt } from './MapCanvas'
 import { MapPaint } from './MapPaint'
-import type { PaintInput } from './MapPaint'
+import type { PaintInput, Pointed } from './MapPaint'
 import { HitGrid, NoiseBadge } from './HitGrid'
 import { cellUnder, torchPoint } from './paint'
 import { leftShown, regionName, richnessOf } from './regions'
 import { landMs, PearlFlight } from './PearlFlight'
 import { eyeCardsOf, isSpecial, nearestSpecial } from './eye'
-import { useCooling } from './Hud'
+import { useIsCooling } from './Hud'
 import {
-  aimAtom, blockedAtom, dig, fizzleAtom, focusRequestAtom, freshAtom, gameAtom, jpTargetAtom, heldAtom, hongbaoAtom, itemsVersionAtom, meAtom, newCardAtom, peekedAtom, pendingAtom, putDown, settledAtom, store, uidAtom,
+  aimAtom, blockedAtom, dig, fizzleAtom, focusRequestAtom, freshAtom, gameAtom, jpTargetAtom, heldAtom, hongbaoAtom, itemsVersionAtom, meAtom, newCardAtom, peekedAtom, putDown, settledAtom, store, uidAtom,
 } from './state'
 import { Toolbar } from './Toolbar'
 import { aimInfo, anchorFor, torchHoverAtom, applyAt } from './aim'
@@ -70,7 +70,6 @@ export function MapView() {
   const me = useAtomValue(meAtom)
   const hongbao = useAtomValue(hongbaoAtom)
   const uid = useAtomValue(uidAtom)
-  const pending = useAtomValue(pendingAtom)
   const fresh = useAtomValue(freshAtom)
   const blocked = useAtomValue(blockedAtom)
   const newCard = useAtomValue(newCardAtom)
@@ -78,7 +77,7 @@ export function MapView() {
   const focusRequest = useAtomValue(focusRequestAtom)
   const settled_ = useAtomValue(settledAtom)
   const reduced = useReducedMotion() ?? false
-  const cooling = useCooling()
+  const cooling = useIsCooling()
   const held = useAtomValue(heldAtom)
   const version = useAtomValue(itemsVersionAtom)
   const peeked = useAtomValue(peekedAtom)
@@ -506,8 +505,16 @@ export function MapView() {
     setHover(card && !(level === 2 && card.id === focusId) ? card.id : null)
   }
   // 当前卡上指着、按着哪格（画布上亮哪格，docs/V3_ITEMS.md §22）；指到火把上说颜色的意思（电脑）
-  const [hoverCell, setHoverCell] = useState<number | null>(null)
-  const [pressedCell, setPressedCell] = useState<number | null>(null)
+  // 不放进 React 的状态：只有画布用它，鼠标每过一格、每按一下都整个重画一遍地图的网页部分不值得
+  const pointed = useRef<Pointed>({ hover: null, pressed: null })
+  const repaint = useRef<() => void>(() => {})
+  const point = (change: Partial<Pointed>) => {
+    const now = pointed.current
+    const next = { ...now, ...change }
+    if (next.hover === now.hover && next.pressed === now.pressed) return
+    pointed.current = next
+    repaint.current()
+  }
   const cellAtPointer = (clientX: number, clientY: number) => {
     // 流浪商人的卡没有格子
     if (level !== 2 || !focused || focused.shop) return null
@@ -603,7 +610,7 @@ export function MapView() {
   // 拿着望远镜时不报（看哪一格只有自己知道）。移到地图上的按钮（工具条、表情、缩放）时指针停在原处，离开整块
   // 地图才收起。镜头飞到别处、换了道具时，指针下面的东西变了，也报一次
   const mouseAt = useRef<{ x: number; y: number } | null>(null)
-  const tool = held === 'spyglass' ? -1 : held ? (shapeOf(held) ? 2 : TOOLS.indexOf(held as typeof TOOLS[number])) : cooling.seconds ? 1 : 0
+  const tool = held === 'spyglass' ? -1 : held ? (shapeOf(held) ? 2 : TOOLS.indexOf(held as typeof TOOLS[number])) : cooling ? 1 : 0
   const toolNow = useRef(tool)
   toolNow.current = tool < 0 && held !== 'spyglass' ? 0 : tool
   const pointerWorld = useCallback((): PeerPoint | null => {
@@ -617,16 +624,14 @@ export function MapView() {
   const [wheel, setWheel] = useState<{ x: number; y: number; where: [number, number] } | null>(null)
   const onPointerMove = (event: React.PointerEvent) => {
     if (event.pointerType !== 'mouse') return
-    const cell = cellAtPointer(event.clientX, event.clientY)
-    if (cell !== hoverCell) setHoverCell(cell)
+    point({ hover: cellAtPointer(event.clientX, event.clientY) })
     if (!held) setTorchHover(torchAtPointer(event.clientX, event.clientY))
     if (!canPoint() || wheel) return
     mouseAt.current = { x: event.clientX, y: event.clientY }
     reportPointer(pointerWorld)
   }
   const onCanvasLeave = (event: React.PointerEvent) => {
-    setHoverCell(null)
-    setPressedCell(null)
+    point({ hover: null, pressed: null })
     setTorchHover(null)
     // 移到地图上的按钮、表情圈上：指针停在原处
     if (event.pointerType !== 'mouse' || (event.relatedTarget instanceof Node && root.current?.contains(event.relatedTarget))) return
@@ -696,35 +701,35 @@ export function MapView() {
   const diggable = level === 2 && !!focused && !blocked && me?.status === 'playing' && (!focused.finished || (held === 'key' && vaultsLeft(focused)))
   const paintInput: PaintInput = {
     cards, rich: richness, eyes, view, level, focusId: focused?.id ?? null, uid, version, reduced,
-    peeks: peeksOf, opened: openedOf, pending, fresh,
-    diggable, cooling: !!cooling.seconds, held: level === 2 ? held : null, preview: level === 2 && focused ? previewOf(focused) : null,
+    peeks: peeksOf, opened: openedOf, fresh,
+    diggable, cooling, held: level === 2 ? held : null, preview: level === 2 && focused ? previewOf(focused) : null,
     peeked: peekShown,
     fizzle: fizzleShown,
     entrance: entrance && newCard ? { cardId: entrance.cardId, edge: entrance.edge, land: entrance.land, start: newCard.at } : null,
-    hoverCard: hover, hoverCell, pressedCell,
+    hoverCard: hover,
     hbNow: () => hb.now(),
   }
   // 电脑上的指针：拿着什么就是什么，冷却时镐子变灰（cursor.ts 画好放在 CSS 变量里）
   // 顶上那一行提示放哪（只在画面大小变了时变）
   const hint = useMemo(() => hintPlace(view), [view])
   const shape = held ? shapeOf(held) : null
-  const cursorClass = held ? (shape ? 'cur-ench' : `cur-${held}`) : cooling.seconds ? 'cur-cool' : 'cur-pick'
+  const cursorClass = held ? (shape ? 'cur-ench' : `cur-${held}`) : cooling ? 'cur-cool' : 'cur-pick'
 
-  return <div ref={root} className={`map-view level-${level}${cooling.seconds ? ' is-cooling' : ''}${hoverCard ? ' is-pointing' : ''}${held ? ` is-aiming aim-${held}` : ''}${hint.side ? ' hint-side' : hint.tight && level === 2 ? ' hint-tight' : ''} ${cursorClass}`}
+  return <div ref={root} className={`map-view level-${level}${cooling ? ' is-cooling' : ''}${hoverCard ? ' is-pointing' : ''}${held ? ` is-aiming aim-${held}` : ''}${hint.side ? ' hint-side' : hint.tight && level === 2 ? ' hint-tight' : ''} ${cursorClass}`}
     style={{ '--hint-top': `${hint.top}px` } as React.CSSProperties} onPointerLeave={onMapLeave}>
     <div className="map-stage" ref={stage}>
     <div className="map-canvas" ref={box} onClickCapture={onClickCapture} onContextMenu={onContextMenu}
       onPointerDownCapture={event => {
         lastPointer.current = event.pointerType
-        setPressedCell(cellAtPointer(event.clientX, event.clientY))
-      }} onPointerUpCapture={() => setPressedCell(null)} onPointerCancelCapture={() => setPressedCell(null)}
+        point({ pressed: cellAtPointer(event.clientX, event.clientY) })
+      }} onPointerUpCapture={() => point({ pressed: null })} onPointerCancelCapture={() => point({ pressed: null })}
       onPointerMove={onPointerMove} onPointerLeave={onCanvasLeave}>
-    <MapPaint input={paintInput} x={x} y={y} scale={scale} onClick={pickOnCanvas} onPointerMove={hoverOnCanvas} onPointerLeave={() => hoverOnCanvas(null)} />
+    <MapPaint input={paintInput} pointed={pointed} repaint={repaint} x={x} y={y} scale={scale} onClick={pickOnCanvas} onPointerMove={hoverOnCanvas} onPointerLeave={() => hoverOnCanvas(null)} />
     <motion.div className="map-world" style={{ x, y, scale, transformOrigin: '0 0', '--px': 1 / settled.scale } as MotionStyle}>
       {/* 当前卡上看不见的格子：点、拿着道具指、键盘和读屏（卡画在画布上） */}
       {/* 流浪商人的卡没有格子：盖上摊子的几行（docs/V3_ITEMS.md §28） */}
       {level === 2 && focused && isStall(focused) ? (warm === null ? <Stall key={focused.id} card={focused} /> : null)
-        : level === 2 && focused ? <HitGrid card={focused} diggable={diggable} held={held} pending={pending}
+        : level === 2 && focused ? <HitGrid card={focused} diggable={diggable} held={held}
           peeks={peeksOf.get(focused.id) ?? NO_KINDS} opened={openedOf.get(focused.id) ?? NO_SET} onDig={dig} onAim={onAim} /> : null}
       {nearCards.filter(card => card.kind === 'deep' && !(level === 2 && card.id === focused?.id)).map(card => <NoiseBadge key={card.id} card={card} />)}
       {/* 卡周围的说明：挖卡这一级、落定了才出来，换卡时淡出淡入 */}

@@ -82,6 +82,26 @@ export function useCooling() {
   return { seconds: Math.ceil((readyAt - now) / 1000), left: Math.min(1, (readyAt - now) / span) }
 }
 
+/**
+ * 只要知道还要不要等，不要倒数几秒（地图用）：一次等待只在开头、结尾各重算一次。以前地图跟着倒数每 200 毫秒
+ * 整个重算一遍。
+ */
+export function useIsCooling() {
+  const readyAt = useAtomValue(readyAtAtom)
+  const interval = useAtomValue(digIntervalAtom)
+  const slowed = useAtomValue(slowUntilAtom) > 0
+  const shows = interval > 1 || slowed
+  /** 已经等完的那一次 */
+  const [done, setDone] = useState(0)
+  useEffect(() => {
+    const wait = readyAt - Date.now()
+    if (!shows || wait <= 0) return
+    const timer = window.setTimeout(() => setDone(readyAt), wait)
+    return () => window.clearTimeout(timer)
+  }, [shows, readyAt])
+  return shows && readyAt > done && readyAt > Date.now()
+}
+
 /** 上面一条：我的奖励和领取（机会、冷却和盾牌在工具条上，Toolbar.tsx）。 */
 export function TopBar({ onRules }: { onRules: () => void }) {
   const me = useAtomValue(meAtom)

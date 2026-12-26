@@ -1,4 +1,5 @@
 import type { MotionValue } from 'motion/react'
+import type { RefObject } from 'react'
 import { useEffect, useRef } from 'react'
 import type { Direction, Level, Viewport } from './camera'
 import { BLOCK_PX, CARD_PX, SLOT_PX } from './camera'
@@ -7,7 +8,8 @@ import type { Held } from './items'
 import type { Glow } from './MapCanvas'
 import { FarMap, glowOf, glowSprite, PAINT_EVERY_MS } from './MapCanvas'
 import type { Fresh, Live, Look } from './paint'
-import { focusSprite, paintCard } from './paint'
+import { focusSprite, freshMs, paintCard, paintFlash } from './paint'
+import { pendingAtom, store } from './state'
 import { whenImages } from './thumb'
 import type { Kind, PublicCard } from './types'
 
@@ -29,6 +31,10 @@ const STEPS = [0.177, 0.25, 0.354, 0.5, 0.707, 1, 1.414, 2]
 const CACHE_PIXELS = 6_000_000
 /** 一帧最多重画几张卡（其余的先用低清的，下一帧接着画），从全图放大时不卡一下 */
 const RENDERS_PER_FRAME = 6
+/** 一帧里重画卡最多花这么久（毫秒；至少画一张）：慢的电脑上六张要几十毫秒，点一下要等这么久才看到反应 */
+const RENDER_BUDGET_MS = 4
+/** 贴图一张张到的时候，整张地图的位图多久补画一次缺图的卡 */
+const ARRIVED_EVERY_MS = 100
 /** 镜头停下多久才算停稳（停稳了才按新的清晰度重画存着的卡） */
 const SETTLE_MS = 160
 /** 光、光晕的贴图最多这么清楚（本来就是糊的，画小一点放大贴，省显存） */
@@ -52,7 +58,6 @@ export interface PaintInput {
   /** 自己开过的宝库（卡号 → 格） */
   opened: Map<number, Set<number>>
   /** 正在挖的格子（“卡号:格”） */
-  pending: Record<string, true>
   /** 刚开出来的格子（“卡号:格”） */
   fresh: Record<string, Fresh>
   /** 当前卡：能不能挖、冷却中、手里的道具、预览 */
@@ -64,12 +69,13 @@ export interface PaintInput {
   /** 打火石没点着的那一格 */
   fizzle: { cardId: number; index: number; at: number } | null
   entrance: { cardId: number; edge: Direction; land: number; start: number } | null
-  /** 指着的卡（全图、附近，挖卡那一级的邻卡）、当前卡上指着、按着的格 */
+  /** 指着的卡（全图、附近，挖卡那一级的邻卡） */
   hoverCard: number | null
-  hoverCell: number | null
-  pressedCell: number | null
   hbNow: () => number
 }
+
+/** 当前卡上指着、按着的格：地图直接改这一份再叫画布画一帧，不经过 React */
+export interface Pointed { hover: number | null; pressed: number | null }
 
 interface Cached { key: string; canvas: HTMLCanvasElement; res: number; complete: boolean; used: number }
 
@@ -89,16 +95,29 @@ function stepFor(needed: number) {
   return STEPS.find(step => step >= needed * 0.8) ?? STEPS[STEPS.length - 1]
 }
 
-/** 这一格还在动（刚开出来 2.4 秒内）的卡 */
-function cellsOf<T>(all: Record<string, T>, cardId: number) {
-  const out = new Map<number, T>()
-  const prefix = `${cardId}:`
-  for (const [cell, value] of Object.entries(all)) if (cell.startsWith(prefix)) out.set(Number(cell.slice(prefix.length)), value)
-  return out
+/** “卡号:格”的一份按卡分开；同一份只分一次（以前每帧、画面里每张卡都把整份找一遍）。 */
+const grouped = new WeakMap<object, Map<number, Map<number, unknown>>>()
+function byCard<T>(all: Record<string, T>) {
+  let groups = grouped.get(all) as Map<number, Map<number, T>> | undefined
+  if (groups) return groups
+  groups = new Map()
+  for (const [cell, value] of Object.entries(all)) {
+    const at = cell.indexOf(':')
+    const cardId = Number(cell.slice(0, at))
+    let cells = groups.get(cardId)
+    if (!cells) groups.set(cardId, (cells = new Map()))
+    cells.set(Number(cell.slice(at + 1)), value)
+  }
+  grouped.set(all, groups)
+  return groups
 }
+const NO_FRESH: ReadonlyMap<number, Fresh> = new Map()
 
-export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointerLeave }: {
+export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPointerMove, onPointerLeave }: {
   input: PaintInput
+  pointed: RefObject<Pointed>
+  /** 画布挂好以后填上：画一帧 */
+  repaint: RefObject<() => void>
   x: MotionValue<number>
   y: MotionValue<number>
   scale: MotionValue<number>
@@ -149,20 +168,21 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
       const fs = farState.current
       const skip = p.entrance?.cardId ?? null
       const relaid = map.layout(p.cards, p.view, ratio)
-      if (relaid || map.missing) {
+      if (relaid) {
         map.paintCards(p.cards, skip)
         map.paintGlows(p.cards, p.rich, p.eyes)
         Object.assign(fs, { cards: p.cards, rich: p.rich, eyes: p.eyes, skip, at: performance.now() })
-      } else if (fs.cards !== p.cards || fs.rich !== p.rich || fs.eyes !== p.eyes || fs.skip !== skip) {
+      } else if (map.due || fs.cards !== p.cards || fs.rich !== p.rich || fs.eyes !== p.eyes || fs.skip !== skip) {
         const since = performance.now() - fs.at
-        if (since >= PAINT_EVERY_MS) {
+        const every = map.due ? ARRIVED_EVERY_MS : PAINT_EVERY_MS
+        if (since >= every) {
           map.paintCards(p.cards, skip)
           map.paintGlows(p.cards, p.rich, p.eyes)
           Object.assign(fs, { cards: p.cards, rich: p.rich, eyes: p.eyes, skip, at: performance.now() })
         } else fs.timer ??= window.setTimeout(() => {
           fs.timer = undefined
           request()
-        }, PAINT_EVERY_MS - since)
+        }, every - since)
       }
 
       // —— 镜头：停稳了没有 ——
@@ -182,7 +202,9 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
 
       // —— 全图那一级的区块底色（换级时 0.18 秒淡入淡出）——
       const ls = levelState.current
-      if (ls.level !== p.level) Object.assign(ls, { level: p.level, at: now })
+      // 刚换级的那一帧（多半是他刚点了一下）：只贴手上有的，不重画卡，先让画面动起来
+      const switched = ls.level !== p.level
+      if (switched) Object.assign(ls, { level: p.level, at: now })
       const fadeT = Math.min(1, (now - ls.at) / 180)
       if (fadeT < 1) busy = true
       const blocksAlpha = p.level === 0 ? fadeT : 1 - fadeT
@@ -271,6 +293,11 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
         }
         // 卡
         let renders = 0
+        let starved = false
+        const started = performance.now()
+        const room = () => !switched && renders < RENDERS_PER_FRAME && (renders === 0 || performance.now() - started < RENDER_BUDGET_MS)
+        const pendings = byCard(store.get(pendingAtom))
+        const freshes = byCard(p.fresh)
         for (const card of visible) {
           const left = card.x * SLOT_PX - CARD_PX / 2
           const top = card.y * SLOT_PX - CARD_PX / 2
@@ -283,18 +310,30 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
             opened: p.opened.get(card.id) ?? EMPTY_SET,
             version: p.version,
           }
-          const pending = new Set(cellsOf(p.pending, card.id).keys())
-          const fresh = cellsOf(p.fresh, card.id)
+          const digging = pendings.get(card.id)
+          const fresh = freshes.get(card.id) ?? NO_FRESH
           const entrance = p.entrance?.cardId === card.id ? p.entrance : null
           const woke = !!card.closed && !!card.wokeBy?.at && p.hbNow() - card.wokeBy.at < 4000
           const peeked = p.peeked?.cardId === card.id && now - p.peeked.at < 1600 ? p.peeked : null
           const fizzle = p.fizzle?.cardId === card.id && now - p.fizzle.at < 1300 ? p.fizzle : null
-          const moving = pending.size > 0 || [...fresh.values()].some(item => now - item.at < 2400) || !!entrance || woke || !!peeked || !!fizzle
+          // 别人刚挖开的只多一圈淡出的光：卡照旧贴存着的那张，光单独画在上面。以前这张卡整张每帧现画 2.4 秒，
+          // 附近那一级上几十张卡一起现画，一帧上万条画布指令
+          const flashes: [number, number][] = []
+          let opening = false
+          for (const [index, item] of fresh) {
+            const age = now - item.at
+            const cell = card.cells[index]
+            if (age >= freshMs(item, !!cell?.burn)) continue
+            if (!item.mine && age >= 0 && cell && !cell.burn) flashes.push([index, age])
+            else opening = true
+          }
+          const moving = !!digging || opening || !!entrance || woke || !!peeked || !!fizzle
           const interactive = p.level === 2 && current
           if ((moving && !p.reduced) || interactive) {
+            const pending = new Set(digging?.keys())
             const live: Live = {
               now, hbNow: p.hbNow(), reduced: p.reduced, pending, fresh,
-              hover: interactive ? p.hoverCell : null, pressed: interactive ? p.pressedCell : null,
+              hover: interactive ? pointed.current.hover : null, pressed: interactive ? pointed.current.pressed : null,
               cooling: interactive && p.cooling, diggable: interactive && p.diggable,
               held: interactive ? p.held : null, preview: interactive ? p.preview : null,
               peeked: peeked ? { index: peeked.index, at: peeked.at } : null,
@@ -311,16 +350,25 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
           // 存着的那张：卡、样子、清晰度都对就直接贴；镜头还在动时先用旧的
           const key = `${tokenOf(card)}|${look.focused ? 1 : 0}|${look.names ? 1 : 0}|${p.uid}|${[...look.peeks].join()}|${[...look.opened].join()}|${p.version}`
           let entry = cache.current.get(card.id)
-          const stale = !entry || entry.key !== key || !entry.complete || (settled && entry.res !== res)
-          if (stale && renders < RENDERS_PER_FRAME && (settled || !entry || entry.key !== key)) {
+          // 缺贴图的不算旧：图到了 watchImages 会把它扔掉重画，不用每帧再试（一张图下不到时会一直画下去）
+          const stale = !entry || entry.key !== key || (settled && entry.res !== res)
+          if (stale && (settled || !entry || entry.key !== key) && room()) {
             renders += 1
             entry = render(card, look, key, res, entry)
-          } else if (stale) busy = true
-          if (!entry) continue
-          entry.used = now
-          ctx.drawImage(entry.canvas, left - MARGIN, top - MARGIN, CARD_PX + MARGIN * 2, CARD_PX + MARGIN * 2)
+          } else if (stale) starved = true
+          if (entry) {
+            entry.used = now
+            ctx.drawImage(entry.canvas, left - MARGIN, top - MARGIN, CARD_PX + MARGIN * 2, CARD_PX + MARGIN * 2)
+          }
+          if (flashes.length > 0 && !p.reduced) {
+            busy = true
+            ctx.save()
+            ctx.translate(left, top)
+            for (const [index, age] of flashes) paintFlash(ctx, card, index, age)
+            ctx.restore()
+          }
         }
-        if (renders >= RENDERS_PER_FRAME) busy = true
+        if (starved) busy = true
       }
       trim(now)
       // 还存着卡：过一会儿再来看一眼，没用的扔掉（闲着时也放掉显存）
@@ -424,18 +472,22 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
       stopImages.current = whenImages(() => {
         // 贴图到了：缺图的卡、整张地图的位图重画
         for (const [id, entry] of cache.current) if (!entry.complete) cache.current.delete(id)
-        if (far.current) far.current.missing = true
+        if (far.current) far.current.arrived = true
         request()
         watchImages()
       }) as unknown as () => void
     }
     watchImages()
+    // 正在挖的格子只有画布和点格子那一层用：直接听，不带着整个地图的网页部分重算
+    const offPending = store.sub(pendingAtom, request)
     paintNow.current = request
+    repaint.current = request
     request()
     return () => {
       offX()
       offY()
       offScale()
+      offPending()
       stopImages.current?.()
       cancelAnimationFrame(frame.current)
       frame.current = 0
@@ -443,7 +495,7 @@ export function MapPaint({ input, x, y, scale, onClick, onPointerMove, onPointer
       window.clearTimeout(farState.current.timer)
       window.clearTimeout(dropTimer.current)
     }
-  }, [x, y, scale])
+  }, [x, y, scale, pointed, repaint])
 
   useEffect(() => paintNow.current())
 

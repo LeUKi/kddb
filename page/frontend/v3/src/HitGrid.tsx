@@ -8,7 +8,7 @@ import { NoiseRail } from './CardLabels'
 import type { Held } from './items'
 import { railOf } from './layout'
 import { noiseDecayMs, WARDEN_FROM } from './regions'
-import { digIntervalAtom, toast } from './state'
+import { digIntervalAtom, pendingAtom, toast } from './state'
 import type { PublicCard } from './types'
 import { KIND_NAMES } from './types'
 
@@ -19,14 +19,12 @@ const ROWS = 'ABCDEFG'
  * 每格一个透明的按钮（没挖开的）或块（别的），和以前网页里的卡同一个位置、同一种处理；画什么都不画，
  * 浏览器不用为它留图块。指着、按着哪格由地图按坐标算（画布上亮哪格），这里不管。
  */
-export const HitGrid = memo(function HitGrid({ card, diggable, held, pending, peeks, opened, onDig, onAim }: {
+export const HitGrid = memo(function HitGrid({ card, diggable, held, peeks, opened, onDig, onAim }: {
   card: PublicCard
   /** 能挖：挖卡那一级、没挖完、轮得到 */
   diggable: boolean
   /** 手里拿着的道具：点格子是预览、用它，不是挖 */
   held: Held | null
-  /** 正在挖的格子（这张卡的“卡号:格”） */
-  pending: Record<string, true>
   /** 自己知道是什么的格子（望远镜、藏宝图） */
   peeks: ReadonlyMap<number, string>
   /** 自己开过的宝库 */
@@ -35,6 +33,8 @@ export const HitGrid = memo(function HitGrid({ card, diggable, held, pending, pe
   /** 拿着道具时点到、指到一格（qx、qy：点在这一格的右半、下半；指着时 hover 为真） */
   onAim: (cardId: number, index: number, qx: 0 | 1, qy: 0 | 1, hover: boolean) => void
 }) {
+  /** 正在挖的格子（“卡号:格”） */
+  const pending = useAtomValue(pendingAtom)
   const side = cellPx(card.size)
   const style = {
     left: card.x * SLOT_PX - CARD_PX / 2,

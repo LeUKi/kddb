@@ -6,7 +6,7 @@ import { OwnerCard, ownerSeenKey } from './Owner'
 import { BottomBar, Rules, TopBar } from './Hud'
 import { MapView } from './MapView'
 import { installSound } from './sound'
-import { gameAtom, hongbaoAtom, meAtom, phaseAtom, problemAtom, signIn, start, summaryOpenAtom, toastAtom } from './state'
+import { gameAtom, hasMeAtom, hongbaoAtom, meAtom, phaseAtom, problemAtom, rulesAtom, signIn, start, store, summaryOpenAtom, toastAtom } from './state'
 import { SummaryCard } from './Summary'
 import { ItemDialogs } from './Dialogs'
 
@@ -15,17 +15,19 @@ export function App() {
   const problem = useAtomValue(problemAtom)
   const [rules, setRules] = useState(false)
   const [guide, setGuide] = useState(false)
-  const game = useAtomValue(gameAtom)
-  const me = useAtomValue(meAtom)
+  // 不订阅整局和自己的那份：别人每挖一下就换，整个网页（顶栏、练习、规矩卡）跟着重画一遍
+  const gameRules = useAtomValue(rulesAtom)
+  const hasMe = useAtomValue(hasMeAtom)
   const hongbao = useAtomValue(hongbaoAtom)
   const [summary, setSummary] = useAtom(summaryOpenAtom)
   const closeSummary = useCallback(() => setSummary(null), [setSummary])
 
   // 第一次进这个红包：先看这一局的规矩是谁定的（docs/V3_ITEMS.md §21）；第一次来、还没挖过：看完再练一下
-  const meReady = phase === 'ready' && me !== null
+  const meReady = phase === 'ready' && hasMe
   const [owner, setOwner] = useState(false)
   const guideAfter = useRef(false)
   useEffect(() => {
+    const me = store.get(meAtom)
     if (!meReady || !me || me.status !== 'playing') return
     let guideSeen = false
     let ownerSeen = false
@@ -36,7 +38,7 @@ export function App() {
       // 记不住也照样看、照样练
     }
     const wantsGuide = !guideSeen && me.digs <= 0
-    if (!ownerSeen && hongbao && !game?.over) {
+    if (!ownerSeen && hongbao && !store.get(gameAtom)?.over) {
       guideAfter.current = wantsGuide
       setOwner(true)
     } else if (wantsGuide) setGuide(true)
@@ -94,8 +96,8 @@ export function App() {
           </>}
     {rules ? <Rules onClose={() => setRules(false)} onPractice={() => { setRules(false); setGuide(true) }} /> : null}
     {phase === 'ready' ? <ItemDialogs /> : null}
-    {owner && game ? <OwnerCard onClose={closeOwner} /> : null}
-    {guide && game ? <Guide rules={game.rules} unit={hongbao?.unit ?? 'LDC'} onClose={closeGuide} /> : null}
+    {owner && gameRules ? <OwnerCard onClose={closeOwner} /> : null}
+    {guide && gameRules ? <Guide rules={gameRules} unit={hongbao?.unit ?? 'LDC'} onClose={closeGuide} /> : null}
     {summary && phase === 'ready' ? <SummaryCard reason={summary} onClose={closeSummary} /> : null}
     <Toast />
     {KEEP_DRAWING ? <div className="keep-drawing" aria-hidden="true" /> : null}
