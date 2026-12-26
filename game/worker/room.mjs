@@ -124,7 +124,8 @@ export class MineRoom {
   async logList() {
     if (this.logs) return this.logs;
     const all = await this.storage.list({ prefix: "log:" });
-    this.logs = [...all].map(([key, value]) => ({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) }))
+    // 读的这一会儿别的事可能先读到、又往后加了：用那一份
+    this.logs ??= [...all].map(([key, value]) => ({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) }))
       .sort((a, b) => a.seq - b.seq);
     return this.logs;
   }
@@ -165,8 +166,21 @@ export class MineRoom {
     return text;
   }
 
-  async load() {
-    if (this.loaded) return;
+  /** @type {Promise<void>|null} 正在读的整局 */
+  loading = null;
+
+  /**
+   * 从存储读回整局。同时来的共用这一次：各读各的会各拿一份，后读完的盖掉先读完的，先来的人挖的那一格就丢了
+   * （docs/PERF.md §1）。
+   */
+  load() {
+    if (this.loaded) return Promise.resolve();
+    return (this.loading ??= this.readGame().finally(() => {
+      this.loading = null;
+    }));
+  }
+
+  async readGame() {
     const meta = /** @type {Omit<Game, 'cards'>|undefined} */ (await this.storage.get("game"));
     if (meta) {
       const cards = await this.storage.list({ prefix: "card:" });
@@ -175,10 +189,20 @@ export class MineRoom {
     this.loaded = true;
   }
 
-  /** 第一次有人来、红包已经开放时开局；参数、预算、时间都取红包信息的。 */
+  /** @type {Promise<Game>|null} 正在开的局 */
+  opening = null;
+
+  /** 第一次有人来、红包已经开放时开局；同时来的共用这一次，不会开出两局。 */
   async gameFor(/** @type {Info} */ info) {
     await this.load();
     if (this.game) return this.game;
+    return (this.opening ??= this.openGame(info).finally(() => {
+      this.opening = null;
+    }));
+  }
+
+  /** 参数、预算、时间都取红包信息的。 */
+  async openGame(/** @type {Info} */ info) {
     if (info.status === "draft" || !info.openedAt || !info.pool)
       throw new RoomError(409, "红包还没开放");
     // 记账按多少个最小单位（docs/V3_ITEMS.md §11）：红包信息的 units 就是这个数；LDC 和🐟的最小单位是 0.01，
@@ -255,11 +279,24 @@ export class MineRoom {
   }
 
   async playerOf(/** @type {Game} */ game, /** @type {number} */ uid, /** @type {string} */ name) {
-    let player = this.players.get(uid);
-    if (!player) {
-      player = /** @type {Player|undefined} */ (await this.storage.get(`player:${uid}`)) ?? newPlayer(game, uid, name);
-      this.players.set(uid, player);
-    }
+    const kept = await this.readPlayer(uid);
+    // 第一次来的人：他的另一件事可能刚刚先记下了，也用那一份
+    return kept ?? this.players.get(uid) ?? this.keepPlayer(newPlayer(game, uid, name));
+  }
+
+  /**
+   * 内存里的这个人，没有就从存储读；都没有是 undefined。读的这一会儿他的另一件事（或闹钟）可能先读到了，
+   * 要用同一份：各改各的，后存的会盖掉先存的，少记一挖（docs/PERF.md §1）。
+   */
+  async readPlayer(/** @type {number} */ uid) {
+    const here = this.players.get(uid);
+    if (here) return here;
+    const kept = /** @type {Player|undefined} */ (await this.storage.get(`player:${uid}`));
+    return this.players.get(uid) ?? (kept ? this.keepPlayer(kept) : undefined);
+  }
+
+  keepPlayer(/** @type {Player} */ player) {
+    this.players.set(player.uid, player);
     return player;
   }
 
@@ -335,8 +372,8 @@ export class MineRoom {
   async holderSet() {
     if (this.holders) return this.holders;
     const keys = await this.storage.list({ prefix: "hold:" });
-    this.holders = new Set([...keys.keys()].map((key) => Number(key.slice(5))));
-    return this.holders;
+    // 读的这一会儿别的事可能先读到、又加了人：用那一份
+    return (this.holders ??= new Set([...keys.keys()].map((key) => Number(key.slice(5)))));
   }
 
   /** 有人手上有分时确保有闹钟：没有定好的，就定在最早可能该炸的时候（现在加 5 分钟）。 */
@@ -381,13 +418,12 @@ export class MineRoom {
         next = Math.min(next, known);
         continue;
       }
-      const player = this.players.get(uid) ?? /** @type {Player|undefined} */ (await this.storage.get(`player:${uid}`));
+      const player = await this.readPlayer(uid);
       if (!player) {
         gone.push(`hold:${uid}`);
         holders.delete(uid);
         continue;
       }
-      this.players.set(uid, player);
       if (drainIdle(game, player, now) > 0) {
         drained.push(uid);
         entries[`player:${uid}`] = player;

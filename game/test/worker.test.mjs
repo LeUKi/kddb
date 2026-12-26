@@ -794,6 +794,73 @@ describe("导播台（docs/V3_ITEMS.md §26）", () => {
   });
 });
 
+describe("同一拍到的几件事（docs/PERF.md §1）", () => {
+  /** 晚几个微任务再做：把两件事的每一种先后都试一遍 */
+  const later = async (/** @type {number} */ ticks) => { for (let i = 0; i < ticks; i++) await null; };
+  const opened = (/** @type {Map<string, any>} */ map) => map.get("card:1").opened.filter(Boolean).length;
+  const TICKS = Array.from({ length: 14 }, (_, i) => i);
+  /** 挖过 6 格、手上有分的局，房间刚睡醒（内存是空的） */
+  async function woken() {
+    const storage = memory();
+    const { map } = storage;
+    /** @type {number|null} */
+    let at = null;
+    const withAlarm = { ...tools, seed: () => "race", alarm: { get: async () => at, set: async (/** @type {number} */ value) => { at = value; } } };
+    const first = new MineRoom(storage, withAlarm);
+    for (let i = 0; i < 6; i++) await first.dig(rich, 7, "p", { cardId: 1, index: i }, NOW + i * 5000);
+    assert.ok(map.get("player:7").points > 0);
+    return { map, room: new MineRoom(storage, withAlarm), now: NOW + 60_000 };
+  }
+  const rich = { ...info, params: { boardSpec: "5", smallReward: 10, initialChances: 20 }, pool: "100.00" };
+
+  for (const [name, other] of /** @type {const} */ ([
+    ["打开收益卡", (/** @type {MineRoom} */ room) => room.summary(rich, 7, "p")],
+    ["闹钟", (/** @type {MineRoom} */ room, /** @type {number} */ now) => room.alarm(rich, now)],
+  ]))
+    it(`房间刚睡醒，挖一格和${name}同时到：两挖都记得住`, async () => {
+      for (const ticks of TICKS) for (const digLate of [true, false]) {
+        const { map, room, now } = await woken();
+        await Promise.all([
+          later(digLate ? ticks : 0).then(() => room.dig(rich, 7, "p", { cardId: 1, index: 6 }, now)),
+          later(digLate ? 0 : ticks).then(() => other(room, now)),
+        ]);
+        await room.dig(rich, 7, "p", { cardId: 1, index: 7 }, now + 5000);
+        assert.deepEqual([map.get("player:7").digs, opened(map)], [8, 8], `${digLate ? "挖" : name}晚 ${ticks} 拍`);
+      }
+    });
+
+  it("房间刚睡醒，两个人同时挖同一格：只有一个人挖成", async () => {
+    for (const ticks of TICKS) {
+      const { map, room, now } = await woken();
+      const both = await Promise.all([8, 9].map((uid, i) =>
+        later(i * ticks).then(() => room.dig(rich, uid, `p${uid}`, { cardId: 1, index: 6 }, now))));
+      assert.equal(both.filter(({ answer }) => answer.ok).length, 1, `晚 ${ticks} 拍`);
+      assert.equal(opened(map), 7);
+    }
+  });
+
+  it("还没开局，几个人同时来：只开一局，挖的都算在这一局上", async () => {
+    for (const ticks of TICKS) {
+      const storage = memory();
+    const { map } = storage;
+      let seeds = 0;
+      const room = new MineRoom(storage, { ...tools, seed: () => `seed-${++seeds}` });
+      const both = await Promise.all([8, 9].map((uid, i) =>
+        later(i * ticks).then(() => room.dig(rich, uid, `p${uid}`, { cardId: 1, index: i }, NOW))));
+      assert.deepEqual([seeds, both.map(({ answer }) => answer.ok), opened(map)], [1, [true, true], 2], `晚 ${ticks} 拍`);
+    }
+  });
+
+  it("第一次来的人两件事同时到：也是同一个人", async () => {
+    for (const ticks of TICKS) {
+      const { map, room, now } = await woken();
+      await Promise.all([room.dig(rich, 8, "p8", { cardId: 1, index: 6 }, now), later(ticks).then(() => room.state(rich, 8, "p8", now))]);
+      await room.dig(rich, 8, "p8", { cardId: 1, index: 7 }, now + 5000);
+      assert.equal(map.get("player:8").digs, 2, `晚 ${ticks} 拍`);
+    }
+  });
+});
+
 describe("加注（docs/V3_ITEMS.md §30）", () => {
   const money = (/** @type {number} */ pool, /** @type {number|null} */ raised, /** @type {any[]|null} */ raises) => ({
     ...info, pool: (pool / 100).toFixed(2), units: { pool, raised, unclaimed: pool }, raises,
