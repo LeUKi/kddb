@@ -22,8 +22,10 @@ export class Speed {
   private slow = 0
   private lost = 0
   private sent = 0
+  /** 上一次切走的时候：从那以前等到回来的，量的是他离开了多久，不算 */
+  private leftAt = -1
 
-  constructor(private readonly tell: (text: string) => void, private readonly about: () => { v: string; touch: boolean; again: boolean } | null) {}
+  constructor(private readonly tell: (text: string) => void, private readonly about: () => { v: string; touch: boolean; again: boolean } | null, private readonly now = () => performance.now()) {}
 
   /** 红包站认人用了多久 */
   identified(ms: number) {
@@ -37,15 +39,21 @@ export class Speed {
     this.open = { all: Math.round(now), ask: Math.round(this.asked) }
   }
 
+  /** 这一次打开不算了：停在出错、没认出来的那一页，等他自己点“再试一次” */
+  skipOpen() {
+    this.opened = true
+  }
+
   /** 挖一下：发出去到有回答；http 是没走（或者没走成）实时连接的 */
   answered(ms: number, http: boolean) {
+    if (this.now() - ms < this.leftAt) return
     this.answers.push(ms)
     if (http) this.http++
   }
 
   /** 挖一下：点下去到翻开（里面有等间隔的时间） */
   revealed(ms: number) {
-    this.clicks.push(ms)
+    if (this.now() - ms >= this.leftAt) this.clicks.push(ms)
   }
 
   /** 没等到回答，又说了一遍 */
@@ -62,14 +70,17 @@ export class Speed {
   flush() {
     const open = this.open
     this.opened = true
-    if ((!open && this.answers.length === 0) || this.sent >= MOST) return
+    this.leftAt = this.now()
+    // 一下都没挖成、只有重说和断线的也发：最糟的那些不能漏
+    const dug = this.answers.length > 0 || this.slow > 0 || this.lost > 0
+    if ((!open && !dug) || this.sent >= MOST) return
     const about = this.about()
     if (!about) return
     this.sent++
     this.tell(JSON.stringify({
       ...about,
       ...(open ? { open } : {}),
-      ...(this.answers.length === 0 ? {} : {
+      ...(!dug ? {} : {
         dig: {
           n: this.answers.length, mid: at(this.answers, 0.5), slow: at(this.answers, 0.9), click: at(this.clicks, 0.5),
           http: this.http, again: this.slow, lost: this.lost,

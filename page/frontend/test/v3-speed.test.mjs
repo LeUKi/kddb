@@ -16,7 +16,8 @@ after(() => server.close())
 
 const make = (about = { v: 'BZpyOHRz', touch: true, again: false }) => {
   const said = []
-  return { said, speed: new Speed(text => said.push(JSON.parse(text)), () => about) }
+  const clock = { now: 100_000 }
+  return { said, clock, speed: new Speed(text => said.push(JSON.parse(text)), () => about, () => clock.now) }
 }
 
 test('打开：第一次画出来的时间，减得掉等他点“允许”的时间；只发一回', () => {
@@ -36,6 +37,39 @@ test('还没画出来就切走：这一次打开不算，回来画出来也不�
   speed.ready(60_000)
   speed.flush()
   assert.deepEqual(said, [])
+})
+
+test('停在出错那一页、自己点了“再试一次”才画出来的：这一次打开不算', () => {
+  const { speed, said } = make()
+  speed.skipOpen()
+  speed.ready(41_500)
+  speed.flush()
+  assert.deepEqual(said, [])
+})
+
+test('等回答的时候切走了：回来才等到的那一下不算，之后的照算', () => {
+  const { speed, said, clock } = make()
+  speed.answered(300, false)
+  clock.now += 1000
+  speed.flush()
+  clock.now += 180_000
+  speed.answered(180_500, true)
+  speed.revealed(180_500)
+  clock.now += 1000
+  speed.answered(310, false)
+  speed.revealed(320)
+  speed.flush()
+  assert.deepEqual(said.map(one => [one.dig.n, one.dig.slow, one.dig.click, one.dig.http]), [[1, 300, 0, 0], [1, 310, 320, 0]])
+})
+
+test('一下都没挖成的：重说、断线照样发', () => {
+  const { speed, said } = make()
+  speed.ready(1500)
+  speed.retried()
+  speed.retried()
+  speed.dropped()
+  speed.flush()
+  assert.deepEqual(said, [{ v: 'BZpyOHRz', touch: true, again: false, open: { all: 1500, ask: 0 }, dig: { n: 0, mid: 0, slow: 0, click: 0, http: 0, again: 2, lost: 1 } }])
 })
 
 test('挖：几下、中位数、第九成、点下去到翻开；切走一次发一回新的', () => {

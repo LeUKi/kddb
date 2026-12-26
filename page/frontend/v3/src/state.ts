@@ -21,6 +21,11 @@ export const store = createStore()
 /** out：不在领取范围（挖到的领不了，不让进） */
 export type Phase = 'starting' | 'login' | 'error' | 'ready' | 'out'
 export const phaseAtom = atom<Phase>('starting')
+// 停在登录、出错、进不来那一页的，等他自己再点：这一次打开的用时不算
+store.sub(phaseAtom, () => {
+  const phase = store.get(phaseAtom)
+  if (phase !== 'starting' && phase !== 'ready') speed.skipOpen()
+})
 export const problemAtom = atom('')
 export const gameAtom = atom<PublicGame | null>(null)
 /** 只看规则里的几样（工具条用）：gameAtom 每次推送都换，订阅它的组件每挖一格都要重画 */

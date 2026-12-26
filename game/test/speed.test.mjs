@@ -32,9 +32,14 @@ test("多塞的（名字、红包编号、票据）一样都不留", () => {
 
 test("看不懂的、乱填的不记；太大的数当 10 分钟", () => {
   for (const bad of ["", "{", "null", "[]", "1", JSON.stringify({ ...OPEN, v: "../x y" }), JSON.stringify({ ...OPEN, v: 1 }), JSON.stringify({ ...OPEN, open: { all: "1", ask: 0 } }),
-    JSON.stringify({ ...OPEN, open: { all: -1, ask: 0 } }), JSON.stringify({ ...DIG, dig: { ...DIG.dig, n: 0 } }), JSON.stringify({ ...DIG, dig: { n: 3 } })])
+    JSON.stringify({ ...OPEN, open: { all: -1, ask: 0 } }), JSON.stringify({ ...DIG, dig: { n: 3 } })])
     assert.deepEqual(speedPoints(bad), [], bad.slice(0, 60));
   assert.deepEqual(speedPoints(JSON.stringify({ ...OPEN, open: { all: 9e9, ask: 0 } }))[0].doubles, [600_000, 0]);
+});
+
+test("一下都没挖成、只有重说和断线的也记", () => {
+  const [point] = speedPoints(JSON.stringify({ ...DIG, dig: { n: 0, mid: 0, slow: 0, click: 0, http: 0, again: 3, lost: 1 } }));
+  assert.deepEqual(point.doubles, [0, 0, 0, 0, 0, 3, 1]);
 });
 
 test("网页发来的写进数据集，不进房间，回 204、不留缓存", async () => {

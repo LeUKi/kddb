@@ -11,8 +11,8 @@ const number = (/** @type {unknown} */ value, most = MOST_MS) => (typeof value =
 /**
  * 发来的一份变成要写的几条；看不懂的一条都没有。
  * blobs：open / dig、网页是哪一版、touch / mouse、first / again（脚本是不是缓存里的）。
- * doubles：open 是 [全部, 其中等红包站认人]；dig 是 [几下, 回答的中位数, 第九成, 点下去到翻开的中位数, 走 HTTP 的几下,
- * 又说了一遍的几次, 断线几次]。单位毫秒。
+ * doubles：open 是 [全部, 其中等红包站认人]；dig 是 [几下, 回答的中位数, 第九成, 点下去到翻开的中位数（一格都没翻开是 0）,
+ * 走 HTTP 的几下, 又说了一遍的几次, 断线几次]。单位毫秒。
  * @param {string} text
  * @returns {{ indexes: [string], blobs: string[], doubles: number[] }[]}
  */
@@ -31,7 +31,7 @@ export function speedPoints(text) {
     if (doubles.every((value) => value !== null)) points.push({ indexes: /** @type {[string]} */ ([said.v]), blobs: [kind, ...about], doubles: /** @type {number[]} */ (doubles) });
   };
   if (said.open) add("open", [number(said.open.all), number(said.open.ask)]);
-  if (said.dig && said.dig.n > 0)
+  if (said.dig)
     add("dig", [number(said.dig.n, 10_000), number(said.dig.mid), number(said.dig.slow), number(said.dig.click), number(said.dig.http, 10_000), number(said.dig.again, 10_000), number(said.dig.lost, 10_000)]);
   return points;
 }

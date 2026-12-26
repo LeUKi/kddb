@@ -18,15 +18,18 @@ async function ask(sql) {
   return JSON.parse(text).data;
 }
 const from = `FROM ${dataset} WHERE timestamp > NOW() - INTERVAL '${days}' DAY`;
+/** 一份里挖了几下 */
+const DIGS = "toUInt32(double1 * _sample_interval)";
 const mid = (value, weight = "_sample_interval", share = 0.5) => `round(quantileExactWeighted(${share})(${value}, ${weight}))`;
 
 console.log(`最近 ${days} 天（${dataset}），毫秒；“打开”减掉了等红包站认人的时间；waited 是那段超过 2 秒，多半在等他点“允许”，这时后面的东西已经趁空下好了，会显得快`);
 console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, blob4 AS cache, if(double2 < 2000, 'no', 'yes') AS waited, SUM(_sample_interval) AS times,
   ${mid("double1 - double2")} AS open_mid, ${mid("double1 - double2", "_sample_interval", 0.9)} AS open_p90
   ${from} AND blob1 = 'open' GROUP BY version, pointer, cache, waited ORDER BY times DESC LIMIT 40`));
-// 一份里已经是中位数：按那一份挖了几下算权重
+// 网页发来的一份里已经是中位数和第九成，这里再按挖了几下加权取中间的那一份、最慢一成里最快的那一份
+console.log("挖：answer / click 是中间那一份的中位数；slow_tenth 是最慢一成的份里的中位数；own_p90 是中间那一份自己的第九成");
 console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, SUM(double1 * _sample_interval) AS digs,
-  ${mid("double2", "toUInt32(double1 * _sample_interval)")} AS answer_mid, ${mid("double3", "toUInt32(double1 * _sample_interval)")} AS answer_p90,
-  ${mid("double4", "toUInt32(double1 * _sample_interval)")} AS click_mid,
+  ${mid("double2", DIGS)} AS answer, ${mid("double2", DIGS, 0.9)} AS slow_tenth, ${mid("double3", DIGS)} AS own_p90,
+  ${mid("double4", `toUInt32(if(double4 > 0, double1 * _sample_interval, 0))`)} AS click,
   SUM(double5 * _sample_interval) AS over_http, SUM(double6 * _sample_interval) AS retried, SUM(double7 * _sample_interval) AS dropped
   ${from} AND blob1 = 'dig' GROUP BY version, pointer ORDER BY digs DESC LIMIT 40`));
