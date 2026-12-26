@@ -1,5 +1,6 @@
 import { liveMessages } from './live'
 import { RoundTrips } from './pace'
+import { speed } from './speed'
 import type { DigResult, Good, Live, LivePool, LiveStep, Me, Peek, Prize, PublicCard, Shape, State, Summary } from './types'
 
 declare const __API_BASE__: string
@@ -94,7 +95,9 @@ export class GameApi {
 
   private async helloWith(nonce: string): Promise<State> {
     this.asked = false
+    const askedAt = performance.now()
     const identity = await hb.identity({ nonce })
+    speed.identified(performance.now() - askedAt)
     if (!identity.identified) throw new ApiError(401, identity.message ?? identityWords[identity.reason] ?? '身份确认失败，稍后再试')
     this.asked = true
     const answer = await this.raw<State & { ticket: string; uid: number; keyed?: true }>('POST', 'hello', undefined, `Bearer ${identity.token}`)
@@ -192,6 +195,7 @@ export class GameApi {
     const answer = await this.ask(name, body, k)
     if (answer && answer.status !== 401) {
       if (method === 'POST') this.trips.add(performance.now() - sentAt)
+      if (name === 'dig') speed.answered(performance.now() - sentAt, false)
       if (answer.status >= 400) throw new ApiError(answer.status, (answer.out as { message?: string } | null)?.message ?? '矿洞出了点问题，稍后再试')
       return answer.out as T
     }
@@ -200,6 +204,7 @@ export class GameApi {
     // 一格只能挖一次，再说一遍不会多挖；别的要游戏站认得钥匙才敢再说（不然药水会喝两瓶）
     const out = await this.insist<T>(path, { ...body, k }, name === 'dig' || this.keyed, asked && !answer)
     if (!asked && this.tries === 1) this.trips.add(performance.now() - sentAt)
+    if (name === 'dig') speed.answered(performance.now() - sentAt, true)
     if (answer) void this.ask('auth', { ticket: this.ticket })
     return out
   }

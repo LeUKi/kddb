@@ -10,6 +10,7 @@ import { FarMap, glowOf, glowSprite, PAINT_EVERY_MS } from './MapCanvas'
 import type { Fresh, Live, Look } from './paint'
 import { focusSprite, freshMs, paintCard, paintFlash } from './paint'
 import { pendingAtom, store, workingAtom } from './state'
+import { speed } from './speed'
 import { whenImages } from './thumb'
 import type { Kind, PublicCard } from './types'
 
@@ -348,6 +349,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
             const out = paintCard(ctx, card, look, live)
             ctx.restore()
             if (out.busy) busy = true
+            if (current && out.complete) speed.ready(performance.now())
             continue
           }
           // 存着的那张：卡、样子、清晰度都对就直接贴；镜头还在动时先用旧的
@@ -360,6 +362,7 @@ export function MapPaint({ input, pointed, repaint, x, y, scale, onClick, onPoin
             entry = render(card, look, key, res, entry)
           } else if (stale) starved = true
           if (entry) {
+            if (current && entry.complete) speed.ready(performance.now())
             entry.used = now
             ctx.drawImage(entry.canvas, left - MARGIN, top - MARGIN, CARD_PX + MARGIN * 2, CARD_PX + MARGIN * 2)
           }

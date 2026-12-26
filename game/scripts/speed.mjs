@@ -1,0 +1,32 @@
+// 看匿名的速度统计（docs/PERF.md §8）：最近几天，按网页的版本、宽窄，打开多久、挖一下多久。
+//   CLOUDFLARE_API_TOKEN=…（要 Account Analytics Read） node game/scripts/speed.mjs [天数] [--staging]
+// 没给令牌就用 wrangler 登录着的那个。只读。
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const game = fileURLToPath(new URL("..", import.meta.url));
+const days = Math.min(90, Math.max(1, Number(process.argv.slice(2).find((word) => /^\d+$/.test(word)) ?? 7)));
+const dataset = process.argv.includes("--staging") ? "kddb_speed_staging" : "kddb_speed";
+const account = readFileSync(`${game}/wrangler.jsonc`, "utf8").match(/"account_id": "(\w+)"/)?.[1];
+const token = process.env.CLOUDFLARE_API_TOKEN ?? execFileSync("npx", ["wrangler", "auth", "token"], { cwd: game, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n").at(-1);
+
+async function ask(sql) {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: sql });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${response.status} ${text.slice(0, 300)}`);
+  return JSON.parse(text).data;
+}
+const from = `FROM ${dataset} WHERE timestamp > NOW() - INTERVAL '${days}' DAY`;
+const mid = (value, weight = "_sample_interval", share = 0.5) => `round(quantileExactWeighted(${share})(${value}, ${weight}))`;
+
+console.log(`最近 ${days} 天（${dataset}），毫秒；“打开”减掉了等红包站认人的时间`);
+console.table(await ask(`SELECT blob2 AS version, blob3 AS width, blob4 AS cache, SUM(_sample_interval) AS times,
+  ${mid("double1 - double2")} AS open_mid, ${mid("double1 - double2", "_sample_interval", 0.9)} AS open_p90
+  ${from} AND blob1 = 'open' GROUP BY version, width, cache ORDER BY times DESC LIMIT 40`));
+// 一份里已经是中位数：按那一份挖了几下算权重
+console.table(await ask(`SELECT blob2 AS version, blob3 AS width, SUM(double1 * _sample_interval) AS digs,
+  ${mid("double2", "toUInt32(double1 * _sample_interval)")} AS answer_mid, ${mid("double3", "toUInt32(double1 * _sample_interval)")} AS answer_p90,
+  ${mid("double4", "toUInt32(double1 * _sample_interval)")} AS click_mid,
+  SUM(double5 * _sample_interval) AS over_http, SUM(double6 * _sample_interval) AS retried, SUM(double7 * _sample_interval) AS dropped
+  ${from} AND blob1 = 'dig' GROUP BY version, width ORDER BY digs DESC LIMIT 40`));

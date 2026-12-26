@@ -7,6 +7,7 @@
 // PAGE_ORIGIN（这个网页的来源，令牌的 aud）、JUDGE_ID、MIN_JUDGE_VERSION（只认 v3
 // 起的判定器版本）、CLAIM_KID。Secrets：CLAIM_KEY（签凭证的私钥 JWK）、TICKET_KEY（票据和
 // nonce 的 HMAC 密钥），BOT_KEY（只在 Stage：压测机器人的钥匙，见 bots.mjs）。
+// SPEED（可以没有）：匿名的速度统计写进哪个 Analytics Engine 数据集（speed.mjs）。
 
 import { DurableObject } from "cloudflare:workers";
 import { signVoucher } from "../shared/voucher.mjs";
@@ -19,11 +20,13 @@ import { LivePushes } from "./push.mjs";
 import { REPLAY_FORMAT } from "./replay.mjs";
 import { MineRoom, RoomError } from "./room.mjs";
 import { inScope, outOfScope } from "./scope.mjs";
+import { keepSpeed } from "./speed.mjs";
 
 /**
  * @typedef {{
  *   HB_ORIGIN: string, PAGE_ORIGIN: string, JUDGE_ID: string, MIN_JUDGE_VERSION: string,
  *   CLAIM_KID: string, CLAIM_KEY: string, TICKET_KEY: string, LOCAL_SEED?: string, BOT_KEY?: string, MERCHANT_TRIAL?: string,
+ *   SPEED?: AnalyticsEngineDataset,
  *   MINE: DurableObjectNamespace<MineObject>, PRESENCE: DurableObjectNamespace<PresenceObject>, ASSETS: Fetcher,
  * }} Env
  */
@@ -92,6 +95,8 @@ export default {
           "Access-Control-Max-Age": "600",
         },
       }));
+    // 匿名的速度统计：不带红包编号，不进房间（docs/PERF.md §8）
+    if (url.pathname === "/v3/api/speed") return keepSpeed(request, env);
     const hongbao = url.searchParams.get("hb") ?? "";
     if (!HONGBAO_ID.test(hongbao)) return withCors(request, env, json({ message: "没有红包编号" }, 400));
     // 两条实时连接：票据先在这里验，验不过的不进房间（Cloudflare 的建议，省一次房间请求）

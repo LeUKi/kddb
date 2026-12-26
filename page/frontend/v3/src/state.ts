@@ -5,6 +5,7 @@ import { ApiError, GameApi } from './api'
 import { landMs } from './PearlFlight'
 import { freshTorches } from './locate'
 import { play, soundOfResult } from './sound'
+import { speed } from './speed'
 import type { Merge } from './live'
 import { mergeCard, mergeLive, mergeState } from './live'
 import type { Held, Slot } from './items'
@@ -223,8 +224,14 @@ export async function start() {
       return
     }
     api = new GameApi(hongbao.id)
-    api.onSlow = () => toast('网络有点慢，正在重试')
-    api.onLost = lost => store.set(lineLostAtom, lost)
+    api.onSlow = () => {
+      speed.retried()
+      toast('网络有点慢，正在重试')
+    }
+    api.onLost = lost => {
+      if (lost) speed.dropped()
+      store.set(lineLostAtom, lost)
+    }
     const state = await api.hello().catch(error => {
       if (error instanceof ApiError && error.status === 403) {
         store.set(problemAtom, error.message)
@@ -545,6 +552,7 @@ export async function dig(cardId: number, index: number, sure = false) {
     return
   }
   store.set(pendingAtom, value => ({ ...value, [cell]: true }))
+  const clickedAt = performance.now()
   try {
     if (wait > 0) await later(wait)
     play('dig')
@@ -568,6 +576,7 @@ export async function dig(cardId: number, index: number, sure = false) {
     }
     applyLive([answer.update])
     addFresh({ [cell]: { mine: true, at: Date.now(), result: answer.result } })
+    speed.revealed(performance.now() - clickedAt)
     const sound = soundOfResult(answer.result)
     if (sound) play(sound)
     if (answer.result.kind === 'pearl' && answer.result.newCardId !== null) {

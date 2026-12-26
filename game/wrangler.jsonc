@@ -22,6 +22,8 @@
   // v4：指针、谁在看、表情另开的房间（docs/V3_ITEMS.md §20，2026-11-13），不写存储
   "migrations": [{ "tag": "v3", "new_sqlite_classes": ["MineObject"] }, { "tag": "v4", "new_sqlite_classes": ["PresenceObject"] }],
   "observability": { "enabled": true },
+  // 匿名的速度统计（docs/PERF.md §8）；自己部署一份不想要就删掉这一行
+  "analytics_engine_datasets": [{ "binding": "SPEED", "dataset": "kddb_speed" }],
   "vars": {
     "HB_ORIGIN": "https://hb.lafi.sh",
     "PAGE_ORIGIN": "https://hbweb-kddb.lafi.sh",
@@ -41,6 +43,7 @@
       "durable_objects": {
         "bindings": [{ "name": "MINE", "class_name": "MineObject" }, { "name": "PRESENCE", "class_name": "PresenceObject" }]
       },
+      "analytics_engine_datasets": [{ "binding": "SPEED", "dataset": "kddb_speed_staging" }],
       "vars": {
         "HB_ORIGIN": "https://staging.hb.lafi.sh",
         "PAGE_ORIGIN": "https://kddb-staging.lafi.sh",
