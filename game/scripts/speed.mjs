@@ -1,4 +1,4 @@
-// 看匿名的速度统计（docs/PERF.md §8）：最近几天，按网页的版本、宽窄，打开多久、挖一下多久。
+// 看匿名的速度统计（docs/PERF.md §8）：最近几天，按网页的版本、触屏还是鼠标，打开多久、挖一下多久。
 //   CLOUDFLARE_API_TOKEN=…（要 Account Analytics Read） node game/scripts/speed.mjs [天数] [--staging]
 // 没给令牌就用 wrangler 登录着的那个。只读。
 import { execFileSync } from "node:child_process";
@@ -20,13 +20,13 @@ async function ask(sql) {
 const from = `FROM ${dataset} WHERE timestamp > NOW() - INTERVAL '${days}' DAY`;
 const mid = (value, weight = "_sample_interval", share = 0.5) => `round(quantileExactWeighted(${share})(${value}, ${weight}))`;
 
-console.log(`最近 ${days} 天（${dataset}），毫秒；“打开”减掉了等红包站认人的时间`);
-console.table(await ask(`SELECT blob2 AS version, blob3 AS width, blob4 AS cache, SUM(_sample_interval) AS times,
+console.log(`最近 ${days} 天（${dataset}），毫秒；“打开”减掉了等红包站认人的时间；waited 是那段超过 2 秒，多半在等他点“允许”，这时后面的东西已经趁空下好了，会显得快`);
+console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, blob4 AS cache, if(double2 < 2000, 'no', 'yes') AS waited, SUM(_sample_interval) AS times,
   ${mid("double1 - double2")} AS open_mid, ${mid("double1 - double2", "_sample_interval", 0.9)} AS open_p90
-  ${from} AND blob1 = 'open' GROUP BY version, width, cache ORDER BY times DESC LIMIT 40`));
+  ${from} AND blob1 = 'open' GROUP BY version, pointer, cache, waited ORDER BY times DESC LIMIT 40`));
 // 一份里已经是中位数：按那一份挖了几下算权重
-console.table(await ask(`SELECT blob2 AS version, blob3 AS width, SUM(double1 * _sample_interval) AS digs,
+console.table(await ask(`SELECT blob2 AS version, blob3 AS pointer, SUM(double1 * _sample_interval) AS digs,
   ${mid("double2", "toUInt32(double1 * _sample_interval)")} AS answer_mid, ${mid("double3", "toUInt32(double1 * _sample_interval)")} AS answer_p90,
   ${mid("double4", "toUInt32(double1 * _sample_interval)")} AS click_mid,
   SUM(double5 * _sample_interval) AS over_http, SUM(double6 * _sample_interval) AS retried, SUM(double7 * _sample_interval) AS dropped
-  ${from} AND blob1 = 'dig' GROUP BY version, width ORDER BY digs DESC LIMIT 40`));
+  ${from} AND blob1 = 'dig' GROUP BY version, pointer ORDER BY digs DESC LIMIT 40`));

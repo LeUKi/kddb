@@ -1,5 +1,5 @@
 // 匿名的速度统计（docs/PERF.md §8，2026-12-27 用户同意加）：这一次打开用了多久、挖一下多久有回答。只发几个数和
-// 网页是哪一版、宽屏还是手机宽度、脚本是不是缓存里的；不带是谁、哪个红包、票据、设备名字。离开网页时发，不进房间。
+// 网页是哪一版、触屏还是鼠标、脚本是不是缓存里的；不带是谁、哪个红包、票据、设备名字。离开网页时发，不进房间。
 
 /** 一次打开最多发几回（切走一次发一回） */
 const MOST = 20
@@ -23,7 +23,7 @@ export class Speed {
   private lost = 0
   private sent = 0
 
-  constructor(private readonly tell: (text: string) => void, private readonly about: () => { v: string; phone: boolean; again: boolean } | null) {}
+  constructor(private readonly tell: (text: string) => void, private readonly about: () => { v: string; touch: boolean; again: boolean } | null) {}
 
   /** 红包站认人用了多久 */
   identified(ms: number) {
@@ -91,7 +91,8 @@ function about() {
   const v = script?.match(/\/main-([\w-]{4,16})\.js$/)?.[1]
   if (!script || !v) return null
   const loaded = performance.getEntriesByName(script)[0] as PerformanceResourceTiming | undefined
-  return { v, phone: window.innerWidth < 768, again: loaded?.transferSize === 0 }
+  // 不看宽度：电脑上网页也开在一个手机宽的弹窗里
+  return { v, touch: window.matchMedia('(pointer: coarse)').matches, again: loaded?.transferSize === 0 }
 }
 
 export const speed = new Speed(text => { navigator.sendBeacon?.(new URL(`${__API_BASE__}speed`, window.location.href), text) }, about)

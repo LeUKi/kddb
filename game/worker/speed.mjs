@@ -10,14 +10,13 @@ const number = (/** @type {unknown} */ value, most = MOST_MS) => (typeof value =
 
 /**
  * 发来的一份变成要写的几条；看不懂的一条都没有。
- * blobs：open / dig、网页是哪一版、phone / wide、first / again（脚本是不是缓存里的）。
+ * blobs：open / dig、网页是哪一版、touch / mouse、first / again（脚本是不是缓存里的）。
  * doubles：open 是 [全部, 其中等红包站认人]；dig 是 [几下, 回答的中位数, 第九成, 点下去到翻开的中位数, 走 HTTP 的几下,
  * 又说了一遍的几次, 断线几次]。单位毫秒。
  * @param {string} text
  * @returns {{ indexes: [string], blobs: string[], doubles: number[] }[]}
  */
 export function speedPoints(text) {
-  if (text.length > MOST_BYTES) return [];
   /** @type {any} */
   let said;
   try {
@@ -26,7 +25,7 @@ export function speedPoints(text) {
     return [];
   }
   if (!said || typeof said.v !== "string" || !/^[\w-]{4,16}$/.test(said.v)) return [];
-  const about = [said.v, said.phone === true ? "phone" : "wide", said.again === true ? "again" : "first"];
+  const about = [said.v, said.touch === true ? "touch" : "mouse", said.again === true ? "again" : "first"];
   const points = [];
   const add = (/** @type {string} */ kind, /** @type {(number|null)[]} */ doubles) => {
     if (doubles.every((value) => value !== null)) points.push({ indexes: /** @type {[string]} */ ([said.v]), blobs: [kind, ...about], doubles: /** @type {number[]} */ (doubles) });
@@ -37,14 +36,32 @@ export function speedPoints(text) {
   return points;
 }
 
+/** 读请求的正文；超过上限就不读了，当空的。 @param {Request} request */
+async function shortText(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MOST_BYTES) {
+      await reader.cancel();
+      return "";
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 /**
  * POST /v3/api/speed：只收自己网页发的；不管收没收都回 204（网页不看回答）。
  * @param {Request} request @param {{ SPEED?: { writeDataPoint: (point: object) => void }, PAGE_ORIGIN: string }} env
  */
 export async function keepSpeed(request, env) {
-  if (request.method === "POST" && env.SPEED && request.headers.get("Origin") === env.PAGE_ORIGIN && Number(request.headers.get("Content-Length") ?? 0) <= MOST_BYTES) {
+  if (request.method === "POST" && env.SPEED && request.headers.get("Origin") === env.PAGE_ORIGIN) {
     try {
-      for (const point of speedPoints(await request.text())) env.SPEED.writeDataPoint(point);
+      for (const point of speedPoints(await shortText(request))) env.SPEED.writeDataPoint(point);
     } catch {
       // 统计写不进就算了，不碍玩
     }

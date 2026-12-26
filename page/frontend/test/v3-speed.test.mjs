@@ -14,7 +14,7 @@ before(async () => {
 })
 after(() => server.close())
 
-const make = (about = { v: 'BZpyOHRz', phone: true, again: false }) => {
+const make = (about = { v: 'BZpyOHRz', touch: true, again: false }) => {
   const said = []
   return { said, speed: new Speed(text => said.push(JSON.parse(text)), () => about) }
 }
@@ -27,7 +27,7 @@ test('打开：第一次画出来的时间，减得掉等他点“允许”的�
   speed.identified(5000)
   speed.flush()
   speed.flush()
-  assert.deepEqual(said, [{ v: 'BZpyOHRz', phone: true, again: false, open: { all: 2361, ask: 400 } }])
+  assert.deepEqual(said, [{ v: 'BZpyOHRz', touch: true, again: false, open: { all: 2361, ask: 400 } }])
 })
 
 test('还没画出来就切走：这一次打开不算，回来画出来也不发', () => {
@@ -73,6 +73,6 @@ test('发的东西游戏站认得，除了版本、宽窄、缓存和几个数�
   speed.answered(320, false)
   speed.revealed(330)
   speed.flush()
-  assert.deepEqual(Object.keys(said[0]).sort(), ['again', 'dig', 'open', 'phone', 'v'])
+  assert.deepEqual(Object.keys(said[0]).sort(), ['again', 'dig', 'open', 'touch', 'v'])
   assert.deepEqual(speedPoints(JSON.stringify(said[0])).map(point => point.blobs[0]), ['open', 'dig'])
 })
