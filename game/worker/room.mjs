@@ -55,6 +55,8 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
 /** 现在的奖池（含加注来的）、还剩多少、分完没有。 @typedef {{ type: "pool", seq: number, pool: number, left: number, over: boolean }} PoolMessage */
 /** 内存里留最近这么多条第 2 版推送，网页漏了几条时按序号补（GET /since），不用重读整局。 */
 export const RECENT_LIMIT = 2000;
+/** 每人记最近几件办成的事的钥匙（网页同时在办的最多三件：挖、用道具、和商人交易）。 */
+export const DONE_KEEP = 4;
 /** 结束后的导播台整份比这个短才存（Durable Object 一个值最多 2 MB，留点余量）。 */
 export const REPLAY_KEEP_MAX = 1_800_000;
 
@@ -189,6 +191,13 @@ export class MineRoom {
     this.loaded = true;
   }
 
+  /** 不读卡，只看一眼整局的数（房间刚醒、只要回一句“没有新的”时用）；读过整局的用内存里的。 @returns {Promise<Omit<Game, 'cards'>|null>} */
+  async glance() {
+    if (this.loaded) return this.game;
+    const meta = /** @type {Omit<Game, 'cards'>|undefined} */ (await this.storage.get("game"));
+    return this.loaded ? this.game : meta ?? null;
+  }
+
   /** @type {Promise<Game>|null} 正在开的局 */
   opening = null;
 
@@ -252,6 +261,9 @@ export class MineRoom {
    */
   async raised(/** @type {Info} */ info, /** @type {number} */ now) {
     if (info.status === "draft") return;
+    // 没有人加注（几乎每次都是）：只看奖池那个数，不为它读全部的卡
+    const seen = await this.glance();
+    if (!seen || !(poolOf(info) > seen.pool)) return;
     await this.load();
     const game = this.game;
     if (!game) return;
@@ -298,6 +310,37 @@ export class MineRoom {
   keepPlayer(/** @type {Player} */ player) {
     this.players.set(player.uid, player);
     return player;
+  }
+
+  /** 办成的事的回答，每人最近几件（只在内存里；钥匙记在这个人身上，跟着他一起存）。 @type {Map<number, { k: string, answer: Record<string, unknown> }[]>} */
+  answers = new Map();
+
+  /**
+   * 这件事办过没有（网页没等到回答，拿同一把钥匙又说了一遍）：办过就给上次的回答，自己的那份按现在的给。
+   * 房间中间重启过就只剩钥匙：说办过了（again），带上那张卡现在的样子（火把、宝库、摊子改了没有序号，按序号
+   * 补不到），挖开的格子网页按序号补一次。没办过是 null。
+   * @returns {Record<string, unknown>|null}
+   */
+  once(/** @type {Info} */ info, /** @type {Game} */ game, /** @type {Player} */ player, /** @type {string|undefined} */ k, /** @type {number} */ now, /** @type {number|undefined} */ cardId = undefined) {
+    const done = /** @type {Player & { done?: string[] }} */ (player).done;
+    if (!k || !done?.includes(k)) return null;
+    const card = cardId === undefined ? undefined : game.cards[cardId];
+    const answer = this.answers.get(player.uid)?.find((item) => item.k === k)?.answer
+      ?? { ok: true, left: budgetLeft(game), ...(card ? { card: publicCard(card, game.rules) } : {}), claimNow: player.status === "playing" && totalOf(player) > 0 && digBlocked(game, player, now, { cooling: false }) !== null };
+    return { ...answer, ...("left" in answer ? { left: budgetLeft(game) } : {}), again: true, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) };
+  }
+
+  /** 办成了：记下钥匙（要在存这个人之前，和这件事一起落盘）；回答在内存里留着。 */
+  done(/** @type {Player} */ player, /** @type {string|undefined} */ k) {
+    if (!k) return;
+    const mine = /** @type {Player & { done?: string[] }} */ (player);
+    mine.done = [...(mine.done ?? []), k].slice(-DONE_KEEP);
+  }
+
+  /** @template {Record<string, unknown>} T @param {number} uid @param {string|undefined} k @param {T} answer @returns {T} */
+  keepAnswer(uid, k, answer) {
+    if (k) this.answers.set(uid, [...(this.answers.get(uid) ?? []), { k, answer }].slice(-DONE_KEEP));
+    return answer;
   }
 
   /** nonce 只能用一次；用过的记 15 分钟（比它的有效期长）。 */
@@ -479,9 +522,11 @@ export class MineRoom {
    * 那张卡现在的样子（格子被别人先挖了，网页只改这一张，不重读整局）和现在为什么不能挖。
    * @returns {Promise<{ answer: Record<string, unknown>, broadcast: Record<string, unknown>|null, cell: CellMessage|null }>}
    */
-  async dig(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {{ cardId: number, index: number }} */ at, /** @type {number} */ now, { compact = false } = {}) {
+  async dig(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {{ cardId: number, index: number }} */ at, /** @type {number} */ now, { compact = false, k = /** @type {string|undefined} */ (undefined) } = {}) {
     const game = await this.gameFor(info);
     const player = await this.playerOf(game, uid, name);
+    const before = this.once(info, game, player, k, now, at.cardId);
+    if (before) return { answer: before, broadcast: null, cell: null };
     const refused = (/** @type {string} */ message) => {
       const card = game.cards[at.cardId];
       return {
@@ -496,8 +541,12 @@ export class MineRoom {
     if (info.status !== "active") return refused("红包已经结束了");
     if (info.paused) return refused("红包暂停了，稍后再试");
     await this.settle(info, game, player, now);
+    // 等存储的时候同一件事的另一遍可能先办了：动手前再看一次，之后到 this.done 没有 await
+    const meanwhile = this.once(info, game, player, k, now, at.cardId);
+    if (meanwhile) return { answer: meanwhile, broadcast: null, cell: null };
     const out = dig(game, player, { cardId: at.cardId, index: at.index, now });
     if (!out.ok) return refused(out.message);
+    this.done(player, k);
     const { cards, ...meta } = game;
     /** @type {Record<string, unknown>} */
     const entries = {
@@ -511,10 +560,10 @@ export class MineRoom {
     const { broadcast, cell } = this.publish(game, player, out, { left: game.pool - game.used, over: game.over, stats: { ...game.stats } });
     // 挖的人直接拿到这次的变化（update），不等推送
     return {
-      answer: {
+      answer: this.keepAnswer(uid, k, {
         ok: true, result: out.result, me: this.me(info, game, player, now), claimNow: out.claimNow,
         blocked: this.blocked(info, game, player, now), update: compact ? cell : broadcast,
-      },
+      }),
       broadcast,
       cell,
     };
@@ -565,9 +614,12 @@ export class MineRoom {
   async use(
     /** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name,
     /** @type {{ item: string, cardId?: number, index?: number, choice?: string }} */ at, /** @type {number} */ now,
+    { k = /** @type {string|undefined} */ (undefined) } = {},
   ) {
     const game = await this.gameFor(info);
     const player = await this.playerOf(game, uid, name);
+    const before = this.once(info, game, player, k, now, at.cardId);
+    if (before) return { answer: before, pushes: [] };
     const refused = (/** @type {string} */ message) => {
       const card = at.cardId === undefined ? undefined : game.cards[at.cardId];
       return {
@@ -581,8 +633,11 @@ export class MineRoom {
     if (info.status !== "active") return refused("红包已经结束了");
     if (info.paused) return refused("红包暂停了，稍后再试");
     await this.settle(info, game, player, now);
+    const meanwhile = this.once(info, game, player, k, now, at.cardId);
+    if (meanwhile) return { answer: meanwhile, pushes: [] };
     const out = useItem(game, player, { ...at, now });
     if (!out.ok) return refused(String(out.message));
+    this.done(player, k);
     const { cards, ...meta } = game;
     /** @type {Record<string, unknown>} */
     const entries = { [`player:${uid}`]: player };
@@ -617,26 +672,31 @@ export class MineRoom {
     }
     await this.save(game, player, entries, now);
     // left：末影箱毁掉的、中毒扣的回到奖池，没有推送，网页从这里改奖池还剩多少
-    return { answer: { ...answer, left: game.pool - game.used, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) }, pushes };
+    return { answer: this.keepAnswer(uid, k, { ...answer, left: game.pool - game.used, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) }), pushes };
   }
 
   /**
    * 苦力怕（网页倒数到点时来）：游戏站核对时间再扣，扣掉的回到预算。只改自己的，不推送。
    * @returns {Promise<Record<string, unknown>>}
    */
-  async creeper(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {number} */ now) {
+  async creeper(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {number} */ now, { k = /** @type {string|undefined} */ (undefined) } = {}) {
     const game = await this.gameFor(info);
     const player = await this.playerOf(game, uid, name);
+    const before = this.once(info, game, player, k, now);
+    if (before) return { lost: 0, ...before };
     const refused = (/** @type {string} */ message) =>
       ({ ok: false, message, lost: 0, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) });
     if (info.status !== "active") return refused("红包已经结束了");
     if (info.paused) return refused("红包暂停了，稍后再试");
     await this.settle(info, game, player, now);
+    const meanwhile = this.once(info, game, player, k, now);
+    if (meanwhile) return { lost: 0, ...meanwhile };
     const out = creeperBlast(game, player, now);
     if (!out.ok) return refused(out.message);
+    this.done(player, k);
     const { cards: _cards, ...meta } = game;
     await this.save(game, player, { game: meta, [`player:${uid}`]: player }, now);
-    return { ok: true, lost: out.lost, text: out.text, left: game.pool - game.used, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) };
+    return this.keepAnswer(uid, k, { ok: true, lost: out.lost, text: out.text, left: game.pool - game.used, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) });
   }
 
   /**
@@ -679,6 +739,9 @@ export class MineRoom {
    * @returns {Promise<{ messages: (CellMessage|PoolMessage)[] } | { state: Awaited<ReturnType<MineRoom["state"]>> }>}
    */
   async since(/** @type {Info} */ info, /** @type {number} */ uid, /** @type {string} */ name, /** @type {number} */ seq, /** @type {number} */ now) {
+    // 房间刚醒、他也没漏（安静的局里重连的多半是这样）：不读卡
+    const seen = this.loaded ? null : await this.glance();
+    if (seen && seq >= seen.seq) return { messages: seen.raises ? [this.poolNow(/** @type {Game} */ (seen))] : [] };
     const game = await this.gameFor(info);
     const pool = game.raises ? [this.poolNow(game)] : [];
     if (seq >= game.seq) return { messages: pool };

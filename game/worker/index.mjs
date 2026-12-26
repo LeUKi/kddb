@@ -11,6 +11,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { signVoucher } from "../shared/voucher.mjs";
 import { makeNonce, makeTicket, nonceValid, readTicket, TICKET_TTL_MS, verifyIdentity } from "./auth.mjs";
+import { keyOf, Pace, readAsk } from "./act.mjs";
 import { pageFrom } from "./page.mjs";
 import { BOT_BASE, BOT_DIGS_MAX, botKeyValid } from "./bots.mjs";
 import { PresenceRoom, SWEEP_QUIET_MS } from "./presence.mjs";
@@ -31,6 +32,9 @@ const HONGBAO_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const INFO_TTL_MS = 30_000;
 /** 过了 30 秒、还不到 5 分钟的红包信息：先用着，后台去读新的（挖的人不等红包站） */
 const INFO_STALE_MS = 5 * 60_000;
+/** 红包信息没变时隔多久存一次；太长的不存 */
+const INFO_SAVE_MS = 60_000;
+const INFO_SAVE_MAX = 60_000;
 /** 网页说有人加注了（POST /raised）：马上重新读红包信息，但离上一次读至少隔这么久，再多的人来说也是这样。 */
 const NUDGE_GAP_MS = 2000;
 
@@ -86,6 +90,9 @@ export default {
         return room.fetch(new Request(url, { headers: { Upgrade: "websocket", "X-Uid": String(who.uid), "X-Name": encodeURIComponent(who.name) } }));
       }
     }
+    // nonce 只要密钥就签得出来，用没用过由房间在 hello 时记：不进房间（省一次房间请求，乱填的编号也不会建出房间）
+    if (url.pathname === "/v3/api/nonce" && request.method === "GET")
+      return withCors(request, env, json({ nonce: await makeNonce(env.TICKET_KEY, hongbao, Date.now()) }));
     const stub = env.MINE.get(env.MINE.idFromName(hongbao), { locationHint: "apac" });
     // 导播台：不带票据来要的、已经结束的局，边缘缓存里有就不进房间（大家同时打开一个链接时）
     const shared = url.pathname === "/v3/api/replay" && request.method === "GET" && !request.headers.has("Authorization") && typeof caches !== "undefined";
@@ -129,6 +136,8 @@ export class MineObject extends DurableObject {
     super(ctx, env);
     /** @type {Env} */
     this.env = env;
+    // 闲着就被中间的代理掐断的连接才发心跳（api.ts），平台自动回，不叫醒房间
+    ctx.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair("ping", "pong"));
     this.room = new MineRoom(/** @type {import("./room.mjs").Storage} */ (/** @type {unknown} */ (ctx.storage)), {
       // LOCAL_SEED 只在本地联调里有（wrangler.jsonc 的 env.local），线上每局随机
       seed: () => env.LOCAL_SEED || [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
@@ -176,19 +185,46 @@ export class MineObject extends DurableObject {
   /**
    * 红包信息：30 秒内用上次的；30 秒到 5 分钟先用上次的、后台读新的；再旧的等读完。
    * 同时要的共用一次读（以前每 30 秒那一下，正在挖的人都要等红包站、各读一遍）。
+   * fresh（领取）：过了 30 秒就等新的，刚结束、刚暂停的不会照旧签凭证。
    */
-  async info(/** @type {string} */ hongbao) {
+  async info(/** @type {string} */ hongbao, { fresh = false } = {}) {
+    await (this.infoWaking ??= this.wakeInfo());
     const kept = this.infoKept;
     const age = kept ? Date.now() - kept.at : Infinity;
     if (kept && age < INFO_TTL_MS) return kept.info;
     const loading = (this.infoLoading ??= this.loadInfo(hongbao).finally(() => {
       this.infoLoading = null;
     }));
-    if (kept && age < INFO_STALE_MS) {
+    if (kept && age < INFO_STALE_MS && !fresh) {
       this.ctx.waitUntil(loading.catch(() => {}));
       return kept.info;
     }
     return loading;
+  }
+
+  /** @type {Promise<void>|null} */
+  infoWaking = null;
+
+  /**
+   * 房间刚醒：先用睡前存下的红包信息（照样按上面的 30 秒、5 分钟算），不用每次醒来都等红包站。只用进行中的：
+   * 还没开放、暂停着的可能刚变，要问过红包站才算（docs/PERF.md §2）。
+   */
+  async wakeInfo() {
+    const saved = /** @type {{ info: import("./room.mjs").Info, at: number }|undefined} */ (await this.ctx.storage.get("info"));
+    if (saved && saved.info.status === "active" && !saved.info.paused) this.infoKept ??= saved;
+    this.infoSaved = saved ?? null;
+  }
+
+  /** @type {{ info: import("./room.mjs").Info, at: number }|null} 上次存下的 */
+  infoSaved = null;
+
+  /** 存一份给下次醒来用：变了马上存，没变的隔一分钟存一次。 */
+  async saveInfo(/** @type {{ info: import("./room.mjs").Info, at: number }} */ kept) {
+    const last = this.infoSaved;
+    const text = JSON.stringify(kept.info);
+    if ((last && kept.at - last.at < INFO_SAVE_MS && JSON.stringify(last.info) === text) || text.length > INFO_SAVE_MAX) return;
+    this.infoSaved = kept;
+    await this.ctx.storage.put("info", kept);
   }
 
   /** @type {Promise<void>|null} 网页说有人加注了，正等着重新读的那一次（同时来说的共用） */
@@ -219,6 +255,7 @@ export class MineObject extends DurableObject {
       if (response.ok) {
         const info = /** @type {import("./room.mjs").Info} */ (await response.json());
         this.infoKept = { info, at: now };
+        await this.saveInfo(this.infoKept).catch(() => {});
         await this.room.raised(info, now);
         for (const message of this.room.takeOutbox()) this.pushes.push(message);
         return info;
@@ -249,6 +286,9 @@ export class MineObject extends DurableObject {
       if (route === "POST /hello") {
         const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
         const now = Date.now();
+        // 房间多半刚被这一下叫醒：红包信息和红包站的公钥一起读，不一个等一个
+        const reading = this.info(hongbao);
+        reading.catch(() => {});
         const identity = await verifyIdentity(token, {
           site: this.env.HB_ORIGIN,
           page: this.env.PAGE_ORIGIN,
@@ -262,12 +302,13 @@ export class MineObject extends DurableObject {
           return json({ message: "这次认人过期了，请重新打开矿洞夺宝" }, 401);
         const uid = Number(identity.sub);
         const name = identity.username;
-        const info = await this.info(hongbao);
+        const info = await reading;
         // 不在领取范围的人不给票据：挖到的分领不了，还占奖池（网页也会先看 hb.me() 拦下）
         if (!inScope(info.scope, { username: identity.username, level: identity.level }))
           return json({ message: outOfScope(/** @type {import("./scope.mjs").Scope} */ (info.scope)), out: true }, 403);
         const ticket = await makeTicket(this.env.TICKET_KEY, { uid, name, hongbao, exp: now + TICKET_TTL_MS });
-        return json({ ticket, uid, ...(await this.room.state(info, uid, name, now)) });
+        // keyed：办事带钥匙的话只办一次，网页没等到回答可以放心再说一遍（docs/PERF.md §2）
+        return json({ ticket, uid, keyed: true, ...(await this.room.state(info, uid, name, now)) });
       }
 
       if (route === "GET /live") {
@@ -277,6 +318,11 @@ export class MineObject extends DurableObject {
         const pair = new WebSocketPair();
         // v=2 的网页收第 2 版推送（只有变了的那一格），别的照旧收整张卡
         this.ctx.acceptWebSocket(pair[1], url.searchParams.get("v") === "2" ? [String(who.uid), "v2"] : [String(who.uid)]);
+        // rpc=1 的网页在这条连接上办事：是谁、票据到什么时候跟着连接存（房间睡醒还在）；先接上再补漏的，不会漏
+        if (url.searchParams.get("rpc") === "1") {
+          pair[1].serializeAttachment({ uid: who.uid, name: who.name, exp: who.exp, hb: hongbao });
+          this.ctx.waitUntil(this.greet(pair[1], hongbao, who, url.searchParams.get("seq")));
+        }
         return new Response(null, { status: 101, webSocket: pair[0] });
       }
 
@@ -313,61 +359,16 @@ export class MineObject extends DurableObject {
       const who = await this.ticketOf(request.headers.get("Authorization"), hongbao);
       if (!who) return json({ message: "票据过期了，请重新打开矿洞夺宝" }, 401);
 
-      // 网页看到有人加注了（docs/V3_ITEMS.md §30）：重新读一次红包信息，回现在的奖池
-      if (route === "POST /raised") {
-        await this.nudge(hongbao);
-        // 是谁加的在推送里：先发出去，别让这个回答抢在前面
-        this.pushes.flush();
-        return json(this.room.poolNow(await this.room.gameFor(await this.info(hongbao))));
+      const name = url.pathname.slice("/v3/api/".length);
+      if (route === "GET /state") return json(await this.room.state(await this.info(hongbao), who.uid, who.name, Date.now()));
+      if (["GET /summary", "POST /raised", "POST /dig", "POST /use", "POST /creeper", "POST /claim"].includes(route)) {
+        const body = /** @type {Record<string, unknown>} */ (request.method === "POST" ? await request.json().catch(() => ({})) : {});
+        const { status, out } = await this.act(name, hongbao, who, body ?? {}, keyOf(body?.k));
+        return json(out, status);
       }
-
-      const info = await this.info(hongbao);
-
-      if (route === "GET /state") return json(await this.room.state(info, who.uid, who.name, Date.now()));
-
-      if (route === "GET /summary") return json(await this.room.summary(info, who.uid, who.name));
-
-      // 漏了几条推送：按序号补（内存里没有了就给整局）
       if (route === "GET /since") {
-        const seq = Number(url.searchParams.get("seq"));
-        if (!Number.isSafeInteger(seq) || seq < 0) return json({ message: "序号不对" }, 400);
-        return json(await this.room.since(info, who.uid, who.name, seq, Date.now()));
-      }
-
-      if (route === "POST /dig") {
-        const body = /** @type {{ cardId?: unknown, index?: unknown, v?: unknown }} */ (await request.json().catch(() => ({})));
-        const cardId = Number(body.cardId);
-        const index = Number(body.index);
-        if (!Number.isSafeInteger(cardId) || !Number.isSafeInteger(index)) return json({ message: "格子不对" }, 400);
-        const { answer, broadcast, cell } = await this.room.dig(info, who.uid, who.name, { cardId, index }, Date.now(), { compact: body.v === 2 });
-        if (broadcast) this.pushes.push(broadcast, cell);
-        return json(answer);
-      }
-
-      // 用道具（新局的道具栏，docs/V3_ITEMS.md §4）：{ item, cardId?, index?, choice? }。附魔镐挖开的
-      // 格子、火把和宝库改了的卡推给大家，别的只改自己的
-      if (route === "POST /use") {
-        const body = /** @type {{ item?: unknown, cardId?: unknown, index?: unknown, choice?: unknown }} */ (await request.json().catch(() => ({})));
-        const number = (/** @type {unknown} */ value) => (value == null ? undefined : Number(value));
-        const cardId = number(body.cardId);
-        const index = number(body.index);
-        if (typeof body.item !== "string" || [cardId, index].some((value) => value !== undefined && !Number.isSafeInteger(value))
-          || (body.choice != null && typeof body.choice !== "string"))
-          return json({ message: "道具或格子不对" }, 400);
-        const { answer, pushes } = await this.room.use(info, who.uid, who.name, {
-          item: body.item, cardId, index, ...(typeof body.choice === "string" ? { choice: body.choice } : {}),
-        }, Date.now());
-        for (const [v1, v2] of pushes) this.pushes.push(v1, v2);
-        return json(answer);
-      }
-
-      // 苦力怕：网页倒数到点时发，游戏站核对时间再扣（docs/V3_ITEMS.md §3）
-      if (route === "POST /creeper") return json(await this.room.creeper(info, who.uid, who.name, Date.now()));
-
-      if (route === "POST /claim") {
-        const { answer, broadcast } = await this.room.claim(info, who.uid, who.name, Date.now());
-        if (broadcast) this.pushes.push(broadcast);
-        return json(answer);
+        const { status, out } = await this.act("since", hongbao, who, { seq: Number(url.searchParams.get("seq")) }, undefined);
+        return json(out, status);
       }
 
       return json({ message: "没有这个接口" }, 404);
@@ -375,6 +376,91 @@ export class MineObject extends DurableObject {
       if (error instanceof RoomError) return json({ message: error.message }, error.status);
       console.error("mine_error", { route, error: String(error) });
       return json({ message: "游戏站出了点问题，稍后再试" }, 500);
+    }
+  }
+
+  /**
+   * 替这个人办一件事：HTTP 接口和实时连接上说的都走这里，回答一样。出错由外面接（answerOf）。
+   * @param {string} name @param {string} hongbao @param {{ uid: number, name: string }} who
+   * @param {Record<string, unknown>} body @param {string|undefined} k
+   * @returns {Promise<{ status: number, out: unknown }>}
+   */
+  async act(name, hongbao, who, body, k) {
+    const ok = (/** @type {unknown} */ out) => ({ status: 200, out });
+    const wrong = (/** @type {string} */ message) => ({ status: 400, out: { message } });
+    // 网页看到有人加注了（docs/V3_ITEMS.md §30）：重新读一次红包信息，回现在的奖池
+    if (name === "raised") {
+      await this.nudge(hongbao);
+      // 是谁加的在推送里：先发出去，别让这个回答抢在前面
+      this.pushes.flush();
+      return ok(this.room.poolNow(await this.room.gameFor(await this.info(hongbao))));
+    }
+    const info = await this.info(hongbao, { fresh: name === "claim" });
+    if (name === "summary") return ok(await this.room.summary(info, who.uid, who.name));
+    // 漏了几条推送：按序号补（内存里没有了就给整局）
+    if (name === "since") {
+      const seq = Number(body.seq);
+      if (!Number.isSafeInteger(seq) || seq < 0) return wrong("序号不对");
+      return ok(await this.room.since(info, who.uid, who.name, seq, Date.now()));
+    }
+    if (name === "dig") {
+      const cardId = Number(body.cardId);
+      const index = Number(body.index);
+      if (!Number.isSafeInteger(cardId) || !Number.isSafeInteger(index)) return wrong("格子不对");
+      const { answer, broadcast, cell } = await this.room.dig(info, who.uid, who.name, { cardId, index }, Date.now(), { compact: body.v === 2, k });
+      if (broadcast) this.pushes.push(broadcast, cell);
+      return ok(answer);
+    }
+    // 用道具（新局的道具栏，docs/V3_ITEMS.md §4）：{ item, cardId?, index?, choice? }。附魔镐挖开的
+    // 格子、火把和宝库改了的卡推给大家，别的只改自己的
+    if (name === "use") {
+      const number = (/** @type {unknown} */ value) => (value == null ? undefined : Number(value));
+      const cardId = number(body.cardId);
+      const index = number(body.index);
+      if (typeof body.item !== "string" || [cardId, index].some((value) => value !== undefined && !Number.isSafeInteger(value))
+        || (body.choice != null && typeof body.choice !== "string"))
+        return wrong("道具或格子不对");
+      const { answer, pushes } = await this.room.use(info, who.uid, who.name, {
+        item: body.item, cardId, index, ...(typeof body.choice === "string" ? { choice: body.choice } : {}),
+      }, Date.now(), { k });
+      for (const [v1, v2] of pushes) this.pushes.push(v1, v2);
+      return ok(answer);
+    }
+    // 苦力怕：网页倒数到点时发，游戏站核对时间再扣（docs/V3_ITEMS.md §3）
+    if (name === "creeper") return ok(await this.room.creeper(info, who.uid, who.name, Date.now(), { k }));
+    if (name === "claim") {
+      const { answer, broadcast } = await this.room.claim(info, who.uid, who.name, Date.now());
+      if (broadcast) this.pushes.push(broadcast);
+      return ok(answer);
+    }
+    return { status: 404, out: { message: "没有这个接口" } };
+  }
+
+  /** 每人在连接上说得多快 */
+  pace = new Pace();
+
+  /**
+   * 刚连上的 rpc 网页：把它手上的序号以后漏的推送发给它，再说可以在连接上办事了。补不了（红包站读不到）
+   * 也说，behind 让网页自己再来问一次。
+   */
+  async greet(/** @type {WebSocket} */ socket, /** @type {string} */ hongbao, /** @type {{ uid: number, name: string }} */ who, /** @type {string|null} */ seq) {
+    /** @type {unknown[]} */
+    let missed = [];
+    let behind = false;
+    if (seq !== null) {
+      try {
+        const { status, out } = await this.act("since", hongbao, who, { seq: Number(seq) }, undefined);
+        if (status !== 200) behind = true;
+        else if ("state" in /** @type {object} */ (out)) missed = [{ type: "state", .../** @type {object} */ (out) }];
+        else missed = /** @type {{ messages: unknown[] }} */ (out).messages;
+      } catch {
+        behind = true;
+      }
+    }
+    try {
+      socket.send(JSON.stringify([...missed, { type: "ready", rpc: 1, ...(behind ? { behind: true } : {}) }]));
+    } catch {
+      // 已经断了
     }
   }
 
@@ -397,8 +483,43 @@ export class MineObject extends DurableObject {
     }
   }
 
-  /** 网页只听不说：它说什么都不理，心跳由浏览器和平台管。 */
-  async webSocketMessage() {}
+  /**
+   * rpc 的网页在连接上办事（act.mjs）：是谁看连接上存的，票据到期了一律 401（网页换一张，说一声 auth 接着用）。
+   * 以前的网页只听不说；没带 rpc 连的说什么都不理。
+   */
+  async webSocketMessage(/** @type {WebSocket} */ socket, /** @type {string|ArrayBuffer} */ message) {
+    const who = /** @type {{ uid: number, name: string, exp: number, hb: string }|null} */ (socket.deserializeAttachment());
+    if (!who) return;
+    const now = Date.now();
+    const pace = this.pace.take(who.uid, now);
+    if (pace === "cut") return socket.close(1008, "too fast");
+    const ask = readAsk(message);
+    if (!ask) return;
+    const answer = (/** @type {number} */ status, /** @type {unknown} */ out) => {
+      try {
+        socket.send(JSON.stringify({ re: ask.id, status, out }));
+      } catch {
+        // 办完时已经断了：网页拿同一把钥匙走 HTTP 再问
+      }
+    };
+    if (pace === "slow") return answer(429, { message: "点得太快了，稍等一下" });
+    if (ask.name === "auth") {
+      const next = await readTicket(this.env.TICKET_KEY, String(ask.body.ticket ?? ""), who.hb, now);
+      if (!next || next.uid !== who.uid) return answer(401, { message: "票据过期了" });
+      socket.serializeAttachment({ ...who, name: next.name, exp: next.exp });
+      return answer(200, { ok: true });
+    }
+    if (who.exp <= now) return answer(401, { message: "票据过期了，请重新打开矿洞夺宝" });
+    try {
+      const { status, out } = await this.act(ask.name, who.hb, who, ask.name === "dig" ? { ...ask.body, v: 2 } : ask.body, ask.k);
+      answer(status, out);
+    } catch (error) {
+      if (!(error instanceof RoomError)) console.error("mine_error", { route: `ws ${ask.name}`, error: String(error) });
+      if (error instanceof RoomError) answer(error.status, { message: error.message });
+      else answer(500, { message: "游戏站出了点问题，稍后再试" });
+    }
+    for (const out of this.room.takeOutbox()) this.pushes.push(out);
+  }
 
   async webSocketClose(/** @type {WebSocket} */ socket, /** @type {number} */ code) {
     try {

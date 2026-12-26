@@ -464,3 +464,27 @@ export function exportOf(replay: Replay, hongbao: string) {
     ...(replay.seed ? { seed: replay.seed, seedNote: '每张卡的底牌由种子决定：randomOf(seed, "card:<编号>")，见 github.com/LeUKi/kddb 的 game/shared/rules.mjs' } : {}),
   }
 }
+
+/**
+ * 同一时间只跑一次：跑着的时候又要的不另跑一份，也不丢，跑完再跑一次。run 返回 true 也是再跑一次。
+ */
+export function oneAtATime(run: () => Promise<boolean>) {
+  let running = false
+  let again = false
+  return {
+    running: () => running,
+    async go() {
+      again = true
+      if (running) return
+      running = true
+      try {
+        while (again) {
+          again = false
+          if (await run()) again = true
+        }
+      } finally {
+        running = false
+      }
+    },
+  }
+}

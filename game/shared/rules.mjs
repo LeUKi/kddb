@@ -2215,14 +2215,14 @@ export function cellName(/** @type {Card} */ card, /** @type {number} */ index) 
  * 被岩浆吞掉的格子带 burn: 1。
  * 余量提示不显示的局（rules.hint 'hide'，docs/V3_ITEMS.md §25）没有 left：网页显示多少，游戏站就只发多少。
  */
-export function publicCard(/** @type {Card} */ card, /** @type {Pick<Rules, 'hint'>|undefined} */ rules) {
+export function publicCard(/** @type {Card} */ card, /** @type {Pick<Rules, 'hint'>|undefined} */ rules, { at = true } = {}) {
   /** @type {Partial<Record<Kind, number>>} */
   const left = { ...card.composition };
   const cells = card.opened.map((open, index) => {
     if (open === null) return null;
     const kind = card.deck[index];
     left[kind] = (left[kind] ?? 0) - 1;
-    return { kind, uid: open.uid, name: open.name, at: open.at, ...(open.burn ? { burn: open.burn } : {}) };
+    return { kind, uid: open.uid, name: open.name, ...(at ? { at: open.at } : {}), ...(open.burn ? { burn: open.burn } : {}) };
   });
   return {
     id: card.id, x: card.x, y: card.y, size: card.size, ...(card.kind ? { kind: card.kind } : {}), cells,
@@ -2265,7 +2265,8 @@ export function publicGame(/** @type {Game} */ game) {
     wrapUpAt: game.deadlineAt === null ? null : game.deadlineAt - WRAP_UP_MS,
     over: game.over,
     stats: game.stats,
-    cards: Object.values(game.cards).map((card) => publicCard(card, game.rules)),
+    // 整局里的格子不带什么时候挖的：网页用不上（动态有自己的 at），压缩以后它占四成
+    cards: Object.values(game.cards).map((card) => publicCard(card, game.rules, { at: false })),
     feed: game.feed,
   };
 }

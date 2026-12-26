@@ -9,6 +9,7 @@ import type { Merge } from './live'
 import { mergeCard, mergeLive, mergeState } from './live'
 import type { Held, Slot } from './items'
 import { isLastDig, leftoversOf, outOfPicks } from './items'
+import { onTime, sendableAt } from './pace'
 import { raisedBeyond, raiseWords } from './raise'
 import type { DigResult, Good, Kind, Live, LiveRaise, LiveStep, Me, Prize, PublicGame, Shape, State } from './types'
 import { setMoneyStep } from './types'
@@ -31,7 +32,7 @@ export const digIntervalAtom = atom(get => get(gameAtom)?.rules.digInterval ?? 1
 export const hasGameAtom = atom(get => get(gameAtom) !== null)
 export const meAtom = atom<Me | null>(null)
 export const blockedAtom = atom<string | null>(null)
-/** 什么时候（本机时间，毫秒）能再挖：游戏站给的 coolingMs 加上收到的时刻 */
+/** 什么时候（本机时间，毫秒）能把下一格发出去：收到的时刻加上游戏站给的 coolingMs，提早一个来回（pace.ts） */
 export const readyAtAtom = atom(0)
 export const hongbaoAtom = atom<HbHongbao | null>(null)
 /** 看的人自己：昵称和头像（红包站 2026-11-13 起给头像，以前的没有） */
@@ -115,6 +116,9 @@ let api: GameApi | null = null
 export const gameApi = () => api
 let stopLive: (() => void) | null = null
 let autoClaimed = false
+/** 自动领取连着几次没拿到凭证；最多自己再试几次 */
+let claimMisses = 0
+const CLAIM_AGAIN = 5
 /** 结束时的弹窗每次打开网页只弹一次 */
 let endShown = false
 
@@ -210,6 +214,7 @@ export async function start() {
       return
     }
     api = new GameApi(hongbao.id)
+    api.onSlow = () => toast('网络有点慢，正在重试')
     const state = await api.hello().catch(error => {
       if (error instanceof ApiError && error.status === 403) {
         store.set(problemAtom, error.message)
@@ -226,7 +231,7 @@ export async function start() {
     store.set(phaseAtom, 'ready')
     stopLive?.()
     // 连上（和断了重连上）时按序号补上漏的
-    stopLive = api.live(onLive, () => void catchUp())
+    stopLive = api.live(onLive, () => void catchUp(), { seq: () => store.get(gameAtom)?.seq ?? null, onState: acceptState })
     checkRaised()
     window.setInterval(checkWrapUp, 5000)
   } catch (error) {
@@ -262,7 +267,8 @@ function setMe(me: Me) {
   trueMe = me
   store.set(meAtom, veil ? veiled(me, veil) : me)
   const now = Date.now()
-  if (me.coolingMs !== undefined) store.set(readyAtAtom, now + me.coolingMs)
+  // 请求在路上的时候间隔也在走：提早一个来回发，到游戏站正好到点
+  if (me.coolingMs !== undefined) store.set(readyAtAtom, sendableAt(now, me.coolingMs, api?.trips.lead ?? 0))
   if (me.creeperMs !== undefined) store.set(creeperAtAtom, me.creeperMs === null ? null : now + me.creeperMs)
   store.set(hasteUntilAtom, me.hasteMs ? now + me.hasteMs : 0)
   store.set(slowUntilAtom, me.slowMs ? now + me.slowMs : 0)
@@ -528,9 +534,9 @@ export async function dig(cardId: number, index: number, sure = false) {
   }
   store.set(pendingAtom, value => ({ ...value, [cell]: true }))
   try {
-    if (wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait))
+    if (wait > 0) await later(wait)
     play('dig')
-    const answer = await api.dig(cardId, index)
+    const answer = await onTime(() => api!.dig(cardId, index), later)
     setMe(answer.me)
     if (answer.blocked !== undefined) store.set(blockedAtom, answer.blocked)
     if (!answer.ok) {
@@ -542,6 +548,12 @@ export async function dig(cardId: number, index: number, sure = false) {
     }
     // 先接上攒着的推送，再放自己这次的：格子马上翻开，序号接不上也不等
     flushLive()
+    // 第一遍已经挖成、游戏站又重启过（很少）：补一次就看得到挖出了什么
+    if (!answer.result) {
+      await catchUp()
+      if (answer.claimNow) void claim(true)
+      return
+    }
     applyLive([answer.update])
     addFresh({ [cell]: { mine: true, at: Date.now(), result: answer.result } })
     const sound = soundOfResult(answer.result)
@@ -573,6 +585,10 @@ export async function dig(cardId: number, index: number, sure = false) {
  * 附魔台带上挑的形状。不花镐子的机会。用完（或者手里没有了）放下；没用成照旧拿着，换一处再点。
  */
 let using = false
+const later = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms) })
+/** 第一遍已经办成、游戏站又重启过（很少）：只知道办成了，挖开的格子按序号补一次，别的看手里的数。 */
+const forgotten = (answer: { again?: true; updates?: unknown; text?: string; trade?: unknown; prize?: unknown }) =>
+  answer.again === true && !answer.updates && !answer.text && !answer.trade && !answer.prize
 export async function applyItem(item: string, body: { cardId?: number; index?: number; choice?: Shape } = {}, sure = false) {
   if (!api || using) return false
   const blocked = store.get(blockedAtom)
@@ -595,10 +611,10 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
   const cell = body.cardId !== undefined && body.index !== undefined ? key(body.cardId, body.index) : null
   if (digs && cell) store.set(pendingAtom, value => ({ ...value, [cell]: true }))
   try {
-    if (digs && wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait))
+    if (digs && wait > 0) await later(wait)
     if (flint) play('fuse')
     else if (digs) play('dig')
-    const answer = await api.use({ item, ...body })
+    const answer = digs ? await onTime(() => api!.use({ item, ...body }), later) : await api.use({ item, ...body })
     setMe(answer.me)
     if (answer.blocked !== undefined) store.set(blockedAtom, answer.blocked)
     if (!answer.ok) {
@@ -608,6 +624,12 @@ export async function applyItem(item: string, body: { cardId?: number; index?: n
       return false
     }
     putDown()
+    if (forgotten(answer)) {
+      const game = store.get(gameAtom)
+      if (answer.card && game) commit(mergeCard(game, answer.card))
+      await catchUp()
+      toast('刚才网络断了一下，东西已经用上了')
+    }
     // 之后的事（领取、收场）等多久：打火石连着炸时等它炸完
     let after = 1200
     // 附魔镐挖开的格子：一格一条，先接上攒着的推送再放
@@ -702,6 +724,7 @@ export async function trade(cardId: number, index: number, scratch = false) {
       return false
     }
     setLeft(answer.left)
+    if (forgotten(answer)) toast('刚才网络断了一下，已经成交了')
     if (answer.trade) {
       store.set(tradedAtom, { cardId, index, get: answer.trade.get, at: Date.now() })
       play(answer.trade.get[0] === 'money' ? 'emerald' : 'pop')
@@ -752,7 +775,17 @@ export async function claim(auto = false) {
   }
   store.set(claimingAtom, 'working')
   try {
-    const answer = await api.claim()
+    const answer = await api.claim().catch(error => {
+      // 自动领的没拿到凭证（网断了）：过一会儿自己再来，以前就这么放下了，要他自己发现再点
+      if (auto && ++claimMisses <= CLAIM_AGAIN) {
+        window.setTimeout(() => {
+          autoClaimed = false
+          void claim(true)
+        }, 10_000 * claimMisses)
+      }
+      throw error
+    })
+    claimMisses = 0
     setMe(answer.me)
     if (!answer.ok) {
       toast(answer.message, 'bad')

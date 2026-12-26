@@ -39,7 +39,8 @@ export type PublicShop = { type: 'sell' | 'buy' | 'swap'; rows: TradeRow[] } | {
 /** 谁吵醒了深暗之域的监守者、被抢走多少（at：什么时候，新的游戏站才有） */
 export interface WokeBy { uid: number; name: string; amount: number; at?: number }
 /** burn：被岩浆吞掉的格子（uid 0），翻开给大家看一下，之后就是岩浆 */
-export interface OpenCell { kind: Kind; uid: number; name: string; at: number; burn?: 1 }
+/** at：什么时候挖的；整局（state）里不带，推送里有 */
+export interface OpenCell { kind: Kind; uid: number; name: string; at?: number; burn?: 1 }
 export interface PublicCard {
   id: number; x: number; y: number; size: 3 | 5 | 6 | 7
   /** 区块；普通卡没有。'shop' 是流浪商人的卡：没有能挖的格子，shop 是摊子 */
@@ -164,7 +165,7 @@ export interface Summary {
  * 第 1 版的 dig（整张卡）只有老的游戏站发，留着认。
  */
 export interface LiveCell {
-  type: 'cell'; seq: number; cardId: number; index: number; cell: OpenCell
+  type: 'cell'; seq: number; cardId: number; index: number; cell: OpenCell & { at: number }
   newCard: PublicCard | null; text: string; left: number; over: boolean; stats: Stats
   /** 有道具栏的局：这张卡的火把（变了颜色、灭了）、被岩浆吞掉的格子、噪音、监守者醒了 */
   torches?: Torch[]; burned?: { index: number; kind: Kind }[]; noise?: number; noiseAt?: number; closed?: boolean; wokeBy?: WokeBy

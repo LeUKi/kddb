@@ -169,3 +169,24 @@ test('火把：记了时刻的到那时才插上；没记时刻的只在最新�
   replay.cards[0].closedAt = T0 + 2600
   assert.equal(data.cardsAt(replay, 3).get(1).card.torches, undefined)
 })
+
+test('重读整局：同一时间只读一份；读着的时候又要的不丢，读完再读一次', async () => {
+  let runs = 0
+  const gates = []
+  const reload = data.oneAtATime(() => new Promise(resolve => { runs += 1; gates.push(resolve) }))
+  const turn = () => new Promise(resolve => setImmediate(resolve))
+  void reload.go()
+  void reload.go()
+  void reload.go()
+  assert.deepEqual([runs, reload.running()], [1, true])
+  gates[0](false)
+  await turn()
+  assert.equal(runs, 2)
+  // 接不上：自己说还要再读
+  gates[1](true)
+  await turn()
+  assert.equal(runs, 3)
+  gates[2](false)
+  await turn()
+  assert.deepEqual([runs, reload.running()], [3, false])
+})

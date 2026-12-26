@@ -68,12 +68,15 @@ export function useCooling() {
   useEffect(() => {
     setNow(Date.now())
     if (!shows || readyAt <= Date.now()) return
-    const timer = window.setInterval(() => {
+    // 最后一下正好落在到点的时候：每 200 毫秒看一次的话，能挖了平均还要晚 0.1 秒才亮
+    let timer = 0
+    const tick = () => {
       const at = Date.now()
       setNow(at)
-      if (at >= readyAt) window.clearInterval(timer)
-    }, 200)
-    return () => window.clearInterval(timer)
+      if (at < readyAt) timer = window.setTimeout(tick, Math.min(200, readyAt - at))
+    }
+    timer = window.setTimeout(tick, Math.min(200, readyAt - Date.now()))
+    return () => window.clearTimeout(timer)
   }, [shows, readyAt])
   if (!shows || now >= readyAt) return { seconds: 0, left: 0 }
   return { seconds: Math.ceil((readyAt - now) / 1000), left: Math.min(1, (readyAt - now) / span) }

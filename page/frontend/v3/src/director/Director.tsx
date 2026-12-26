@@ -2,8 +2,9 @@
 // 结束后谁都能看（地址能转发），多每挖加减多少、没挖开的格子、种子；整局能下载。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ItemIcon } from '../../../src/ItemIcon'
+import type { LiveCell } from '../types'
 import { formatUnits } from '../types'
-import { boomed, coordinate, cursorOf, exportOf, feedAt, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, textOf, bigOf } from './data'
+import { boomed, coordinate, cursorOf, exportOf, feedAt, highlightsOf, playersAt, poolAt, poolCurve, poolSeries, oneAtATime, textOf, bigOf } from './data'
 import type { FeedEntry, Highlight, Replay, ReplayDig } from './data'
 import { acceptCard, acceptCell, acceptRaise, askTicket, connectLive, loadReplay, NeedTicket } from './source'
 import { Stage } from './Stage'
@@ -73,14 +74,31 @@ export function Director() {
     let stopLive = () => {}
     let cancelled = false
     let reconnected = false
-    const reload = async () => {
+    // 同一时间只读一份整局：读的时候来的推送先攒着，读回来按序号接上；又有别的要重读的，读完再读一次。以前每条接
+    // 不上的推送各读一份，人多时读回来又旧了，停不下来（2026-12-17 一个导播台 90 分钟读了 6 千份、1.2 GB）
+    let held: LiveCell[] = []
+    const reload = oneAtATime(async () => {
       const fresh = await loadReplay(hongbao, ticketRef.current).catch(() => null)
-      if (!fresh || cancelled) return
+      const queue = held
+      held = []
+      if (!fresh || cancelled) return false
       const atEdge = nRef.current === (replayRef.current?.digs.length ?? 0)
+      const { over } = fresh
+      const gap = queue.map(message => acceptCell(fresh, message)).includes('gap')
       replayRef.current = fresh
       setVersion(value => value + 1)
       setN(value => atEdge && (playingRef.current || fresh.over) ? fresh.digs.length : Math.min(value, fresh.digs.length))
-    }
+      if (fresh.over && !over) finish()
+      // 攒着的还接不上（中间真的漏了）：隔一秒再读
+      if (gap) await new Promise(resolve => setTimeout(resolve, 1000))
+      return gap && !cancelled
+    })
+    // 局结束了：过一会儿换成结束后的整份（底牌、每挖加减多少）
+    const finish = () => setTimeout(() => {
+      ticketRef.current = null
+      stopLive()
+      void reload.go()
+    }, 3000)
     const start = (data: Replay) => {
       replayRef.current = data
       setN(data.digs.length)
@@ -92,19 +110,18 @@ export function Director() {
         cell: message => {
           const current = replayRef.current
           if (!current) return
+          if (reload.running()) return void held.push(message)
           const before = current.digs.length
           const result = acceptCell(current, message)
-          if (result === 'gap') return void reload()
+          if (result === 'gap') {
+            held.push(message)
+            return void reload.go()
+          }
           if (result !== 'ok') return
           setVersion(value => value + 1)
           // 在最新那一挖、正在放：跟着往前走
           if (nRef.current === before && playingRef.current) stepTo(before + 1)
-          // 局结束了：过一会儿换成结束后的整份（底牌、每挖加减多少）
-          if (current.over) setTimeout(() => {
-            ticketRef.current = null
-            stopLive()
-            void reload()
-          }, 3000)
+          if (current.over) finish()
         },
         // 插了火把（整张卡推一条）：换上这张卡的火把
         card: message => {
@@ -119,7 +136,7 @@ export function Director() {
           setVersion(value => value + 1)
         },
         open: () => {
-          if (reconnected) void reload()
+          if (reconnected) void reload.go()
           reconnected = true
         },
         lost: () => {
