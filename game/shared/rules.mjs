@@ -799,11 +799,13 @@ function nearestFree(/** @type {Game} */ game, /** @type {Card} */ card, /** @ty
 
 // —— 流浪商人（rules.merchant，docs/V3_ITEMS.md §28）——
 
-/** 绿宝石不到这么多个最小单位的局不出流浪商人：价钱取整以后分不开。 */
+/** 绿宝石不到这么多个最小单位的局，流浪商人只有换货商：收钱、付钱的三种，价钱取整以后买价和卖价分不开（§31）。 */
 export const SHOP_MIN_REWARD = 5;
 /** 这一局出不出流浪商人。 */
-export const shopsOn = (/** @type {Rules} */ rules) => Boolean(rules.merchant) && rules.smallReward >= SHOP_MIN_REWARD;
-/** 四种商人，各四分之一。 */
+export const shopsOn = (/** @type {Rules} */ rules) => Boolean(rules.merchant);
+/** 这一局的流浪商人是不是只有换货商（2026-12-26 以前，这样的局一个商人都不出，§31）。 */
+export const swapOnly = (/** @type {Pick<Rules, 'smallReward'>} */ rules) => rules.smallReward < SHOP_MIN_REWARD;
+/** 四种商人，各四分之一；绿宝石太便宜的局只有换货商（swapOnly）。 */
 export const SHOP_TYPES = /** @type {const} */ (["sell", "buy", "swap", "scratch"]);
 export const SHOP_NAMES = /** @type {const} */ ({ sell: "杂货商", buy: "回收商", swap: "换货商", scratch: "刮刮乐" });
 /** 东西的名字和单位（说给人听的：“镐子 1 次”“火把 2 个”） */
@@ -865,7 +867,9 @@ function drawGoods(/** @type {(low: number, high: number) => number} */ int, /**
 /** 一家摊子：哪一种、摆什么、什么价、各几份，都在长出来时按种子定下，之后只有份数变。 */
 function shopOf(/** @type {Game} */ game, /** @type {(low: number, high: number) => number} */ int) {
   const { rules } = game;
-  const type = SHOP_TYPES[int(0, 3)];
+  // 先抽再看要不要改成换货商：绿宝石够价的局，同样的种子还是同样的摊子
+  const drawn = SHOP_TYPES[int(0, 3)];
+  const type = swapOnly(rules) ? "swap" : drawn;
   const base = rules.smallReward;
   const tierOf = (/** @type {readonly (readonly [number, number])[]} */ tiers) => {
     const roll = int(0, 99);

@@ -6,7 +6,7 @@ import {
   averageUnits, coolingOf, MIN_INTERVAL_MS, newCard, newEndCard, newPlayer, newShopCard, placeFor, POOL_TARGET, privatePlayer, publicCard, publicGame,
   publicTorches, randomOf, rewardFor, rulesOf, SHIELD_CAP, shieldsOf, summaryOf, tableChoicesOf, topWith, useItem, usePick, WRAP_UP_MS,
   drainIdle, idleNextAt, IDLE_MS, IDLE_EVERY_MS, noiseNow, wardenChance, NOISE_DECAY_MS, LOOT_WORDS,
-  canDig, FAIR, publicShop, SCRATCH_CASH, SCRATCH_ODDS, SHOP_MIN_REWARD, shopsOn, tradeBlocked, useFlint,
+  canDig, FAIR, publicShop, SCRATCH_CASH, SCRATCH_ODDS, SHOP_MIN_REWARD, shopsOn, swapOnly, tradeBlocked, useFlint,
 } from "../shared/rules.mjs";
 
 const T0 = Date.parse("2026-11-06T12:00:00+08:00");
@@ -150,6 +150,26 @@ describe("判定器第 12 版的价（docs/V3_ITEMS.md §24）", () => {
                 );
               else assert.equal(rules.smallReward, 1, `${JSON.stringify(params)} ${total}`);
             }
+  });
+
+  it("绿宝石不到 5 个最小单位时，explain() 多一行说流浪商人只有换货商，和游戏站的规则对得上（§31）", async () => {
+    const { explain } = await import("../../judge.js");
+    const said = (params, total, unit = unitOf) => (explain(params, { title: "t", total, count: 1, minEach: 1, points: null, ...unit }).summary ?? [])
+      .filter((line) => line.includes("流浪商人"));
+    const base = { initialChances: 99, level: "normal", eyeEvery: "3", interval: "3" };
+    let cheap = 0, full = 0;
+    for (const total of [500, 10000, 20000, 200000]) for (const players of [1, 20, 60, 250]) {
+      const params = { ...base, reward: "pool", players, smallReward: null };
+      const only = swapOnly(rulesOf(params, total));
+      only ? cheap++ : full++;
+      assert.equal(said(params, total).length, only ? 1 : 0, JSON.stringify([total, players]));
+    }
+    assert.ok(cheap > 0 && full > 0);
+    const price = (smallReward) => ({ ...base, reward: "price", smallReward });
+    assert.deepEqual(said(price(4), 10000), ["每颗绿宝石低于 0.05 LDC 时，流浪商人只有换货商一种"]);
+    assert.deepEqual(said(price(5), 10000), []);
+    // 三方积分按它的最小单位写
+    assert.deepEqual(said(price(4), 10000, { unit: "星星", step: "1" }), ["每颗绿宝石低于 5 星星 时，流浪商人只有换货商一种"]);
   });
 
   it("自己定价时用发红包的人定的价，按奖池分时不管它", () => {
@@ -1802,15 +1822,49 @@ describe("流浪商人（rules.merchant，docs/V3_ITEMS.md §28）", () => {
     assert.ok(Math.abs(g.shopsDue - 500) < 80, String(g.shopsDue));
   });
 
-  it("绿宝石不到 5 的局、以前开的局不出", () => {
-    const cheap = shopGame({ params: { smallReward: SHOP_MIN_REWARD - 1 } });
-    assert.equal(shopsOn(cheap.rules), false);
+  it("以前开的局不出", () => {
     const old = game({ special: true });
-    for (let id = 2; id < 600; id++) {
-      newCard(cheap, id, id, 0);
-      newCard(old, id, id, 0);
+    assert.equal(shopsOn(old.rules), false);
+    for (let id = 2; id < 600; id++) newCard(old, id, id, 0);
+    assert.equal(old.shopsDue ?? 0, 0);
+  });
+
+  it("绿宝石不到 5 的局（§31）：抽中的机会一样，只有换货商，没有一行收钱、付钱；到 5 的局还是四种", () => {
+    for (const smallReward of [1, SHOP_MIN_REWARD - 1]) {
+      const cheap = shopGame({ params: { smallReward } });
+      const full = shopGame({ params: { smallReward: SHOP_MIN_REWARD } });
+      assert.deepEqual([shopsOn(cheap.rules), swapOnly(cheap.rules), swapOnly(full.rules)], [true, true, false]);
+      for (let id = 2; id < 600; id++) {
+        assert.equal(newCard(cheap, id, id, 0).kind, newCard(full, id, id, 0).kind);
+      }
+      assert.ok(cheap.shopsDue > 0);
+      assert.equal(cheap.shopsDue, full.shopsDue);
+      const types = new Set();
+      for (let id = 2; id < 402; id++) {
+        const { shop } = newShopCard(cheap, id, id, 0);
+        assert.equal(shop.type, "swap");
+        assert.equal(shop.rows.length, 3);
+        for (const row of shop.rows) assert.ok(row.give[0] !== "money" && row.get[0] !== "money", JSON.stringify(row));
+        types.add(newShopCard(full, id, id, 0).shop.type);
+      }
+      assert.equal(types.size, 4);
     }
-    assert.deepEqual([cheap.shopsDue ?? 0, old.shopsDue ?? 0], [0, 0]);
+  });
+
+  it("绿宝石不到 5 的局：摊子真的摆得出来、换得成，待领取和奖池都不动", () => {
+    const g = shopGame({ params: { smallReward: 1 } });
+    const p = newPlayer(g, 1, "a");
+    g.shopsDue = 1;
+    const index = g.cards[1].deck.findIndex((kind) => kind === "emerald");
+    const out = dig(g, p, { cardId: 1, index, now: 1_000_000 });
+    assert.equal(out.newCard.shop.type, "swap");
+    const { id, shop } = out.newCard;
+    shop.rows[0] = { give: ["stick", 2], get: ["coal", 1], left: 2 };
+    p.stick = 2;
+    p.coal = 0;
+    const [points, used] = [p.points, g.used];
+    assert.ok(useItem(g, p, { item: "trade", cardId: id, index: 0, now: 1_000_100 }).ok);
+    assert.deepEqual([p.stick, p.coal, p.points, g.used, shop.rows[0].left], [0, 1, points, used, 1]);
   });
 
   it("抽中的摊子在下一次没长新卡的挖掘时摆在那张卡旁边：长了新卡的那一下不摆，奖池分完了不摆", () => {

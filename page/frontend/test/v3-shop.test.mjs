@@ -37,6 +37,12 @@ test('东西的名字、单位和游戏站的一样', async () => {
   assert.equal(shop.goodWords(['torch', 2]), game.goodWords(['torch', 2]))
 })
 
+test('绿宝石多便宜时只有换货商，和游戏站的一样', async () => {
+  const game = await import('../../../game/shared/rules.mjs')
+  assert.equal(shop.SHOP_MIN_REWARD, game.SHOP_MIN_REWARD)
+  for (const smallReward of [1, 4, 5, 6]) assert.equal(shop.swapOnly({ smallReward }), game.swapOnly({ smallReward }))
+})
+
 test('卡上面那一行：名字、还剩多少，都没了是收摊了', () => {
   assert.equal(shop.stallName(sell), '流浪商人·杂货商')
   assert.equal(shop.stallSummary(sell), '还剩 5 份')

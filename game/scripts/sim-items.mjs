@@ -11,6 +11,7 @@
 // - 每轮四分之一的时候去一家还有货的摊子：杂货商买一样（买完手上还剩一半才买，先买镐子）；回收商
 //   卖末影箱，镐子只剩两次以内时把用不上的都卖掉；换货商有得换就换一次；刮刮乐买得起三张才买一张。
 // NO_MERCHANT=1：按这一版以前的局算（没有流浪商人和打火石），和新的比。
+// SMALL=3：量“每次机会平均几份小奖”时绿宝石按这么多个最小单位（默认 100）；不到 5 的局流浪商人只有换货商（§31）。
 import { budgetLeft, claim, createGame, dig, newPlayer, rulesOf, totalOf, useItem } from "../shared/rules.mjs";
 
 const RUNS = Number(process.argv[2] ?? 40);
@@ -45,8 +46,8 @@ function play({ seed, items, players, chances = 20, level = "normal", interval =
   // NO_MERCHANT=1：按 2026-12-19 以前的局算（没有流浪商人和打火石，§28），和新的比
   if (process.env.NO_MERCHANT) delete rules.merchant;
   if (budget === undefined) {
-    rules.smallReward = 100;
-    rules.appleCap = 1000;
+    rules.smallReward = Number(process.env.SMALL ?? 100);
+    rules.appleCap = rules.smallReward * 10;
   }
   const game = createGame({ seed: `sim-${seed}`, rules, pool, openedAt: 0, deadlineAt: null });
   const random = rng(seed * 7919 + 1);

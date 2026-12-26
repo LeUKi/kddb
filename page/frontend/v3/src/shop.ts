@@ -32,6 +32,10 @@ export const GOOD_ICONS: Record<Thing, IconKind> = {
 /** “镐子 1 次”“火把 2 个”；钱是金额。 */
 export const goodWords = ([good, count]: [Good, number]) => (good === 'money' ? money(count) : `${GOOD_NAMES[good]} ${count} ${GOOD_UNITS[good]}`)
 
+/** 绿宝石不到这么多个最小单位的局，流浪商人只有换货商（同 rules.mjs 的 SHOP_MIN_REWARD，docs/V3_ITEMS.md §31）。 */
+export const SHOP_MIN_REWARD = 5
+export const swapOnly = (rules: Pick<Rules, 'smallReward'>) => rules.smallReward < SHOP_MIN_REWARD
+
 /** 流浪商人的卡。 */
 export const isStall = (card: Pick<PublicCard, 'shop'>): card is PublicCard & { shop: PublicShop } => !!card.shop
 /** 卡上面那一行的名字。 */

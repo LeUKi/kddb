@@ -19,7 +19,8 @@ export const meta = {
  * 第 12 版按 §24，2026-11-14 用户定：奖励怎么定，按奖池分或自己定每颗绿宝石的价，下面跟着显示人数或价；
  * 第 13 版按 §25，2026-12-02 用户定：余量提示，显示或不显示；
  * 第 14 版按 §28，2026-12-19：参数没变，绿宝石的价按流浪商人和打火石重新校准，和游戏站一起发；
- * 第 15 版按 §30，2026-12-20 用户定：能加注；挖掘间隔默认 3 秒，以前是 1 秒）：
+ * 第 15 版按 §30，2026-12-20 用户定：能加注；挖掘间隔默认 3 秒，以前是 1 秒；
+ * 第 16 版按 §31，2026-12-26 用户定：参数没变，绿宝石太便宜时表单上写明流浪商人只有换货商）：
  * 只留发红包的人心里有数的几样，能选的不让填数。“玩法”一选就顺手填好难度、末影之眼、苦力怕，之后还能改；
  * 特殊区块（末地宝藏、深暗之域、下界）一直都有，不能改。绿宝石值多少按奖池、预计人数、每人挖几次和
  * 末影之眼的档位算；键名和以前一样，游戏站照旧读，以前开的局不变。
@@ -151,6 +152,8 @@ const UNITS = /** @type {Record<string, number>} */ ({ easy: 0.685595321239607, 
 const EYE_UNITS = /** @type {Record<string, number>} */ ({ 2: 1.04, 3: 1, 5: 0.96 });
 /** 大约八成奖池发出去（rules.mjs 的 POOL_TARGET） */
 const POOL_TARGET = 0.8;
+/** 绿宝石不到这么多个最小单位的局，流浪商人只有换货商（rules.mjs 的 SHOP_MIN_REWARD，docs/V3_ITEMS.md §31） */
+const SHOP_MIN_REWARD = 5;
 /** 自己定价时，奖池至少要够几颗绿宝石 */
 const LEAST_EMERALDS = 20;
 /** 自己定价时，奖池够不了几个人挖完就提醒 */
@@ -176,6 +179,14 @@ function money(points, hongbao) {
 /** 多久：整分钟写分钟。 @param {number} seconds */
 const span = (seconds) =>
   seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : "钟"}`;
+
+/**
+ * 绿宝石太便宜时总结里多一行，说流浪商人只有换货商；够价就没有这一行。
+ * @param {number} price 绿宝石多少个最小单位
+ * @param {{ unit?: string, step?: string }} hongbao
+ */
+const merchantLine = (price, hongbao) =>
+  price < SHOP_MIN_REWARD ? [`每颗绿宝石低于 ${money(SHOP_MIN_REWARD, hongbao)} 时，流浪商人只有换货商一种`] : [];
 
 /**
  * 自己定价时奖池要够 LEAST_EMERALDS 颗绿宝石（§24，用户定 20 颗）。
@@ -213,7 +224,7 @@ export function explain(params, hongbao) {
     return {
       hints,
       warnings,
-      summary: [`挖完的人平均领到约 ${money(price * chances * units, hongbao)}`, "奖池发完这一局就结束"],
+      summary: [`挖完的人平均领到约 ${money(price * chances * units, hongbao)}`, "奖池发完这一局就结束", ...merchantLine(price, hongbao)],
     };
   }
   const players = Math.min(2000, Number(params.players) || 20);
@@ -221,13 +232,13 @@ export function explain(params, hongbao) {
   const price = Math.max(1, Math.floor(exact));
   if (exact < 1) {
     warnings.players = `奖池分给这么多人不够，每颗只能按最小的 ${money(1, hongbao)} 算，会提前分完`;
-    return { hints, warnings };
+    return { hints, warnings, summary: merchantLine(price, hongbao) };
   }
   hints.players = `每颗绿宝石 ${money(price, hongbao)}，钻石 ${money(price * 5, hongbao)}`;
   return {
     hints,
     warnings,
-    summary: [`每人平均领到约 ${money((hongbao.total * POOL_TARGET) / players, hongbao)}`, "大约八成奖池能发出去"],
+    summary: [`每人平均领到约 ${money((hongbao.total * POOL_TARGET) / players, hongbao)}`, "大约八成奖池能发出去", ...merchantLine(price, hongbao)],
   };
 }
 
