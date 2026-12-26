@@ -52,6 +52,8 @@ globalThis.WebSocketRequestResponsePair = class {};
 export const SITE = "https://hb.test", PAGE = "https://game.test";
 const encoder = new TextEncoder();
 const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+/** 签领取凭证的钥匙：真的一把，签得出来（不然该拒绝没拒绝时报的是 500，看不出签了） */
+const claimJwk = JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey));
 const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "t1" };
 
 /** 红包站签的令牌 */
@@ -105,7 +107,7 @@ export async function station(params = {}) {
   };
   // asks 是问红包站的次数（down：红包站不通）；lists 是从存储成批读了哪些
   const count = { http: 0, messages: 0, paths: [], asks: 0, down: false, lists: [], get billed() { return this.http + this.messages / 20; } };
-  const env = { HB_ORIGIN: SITE, PAGE_ORIGIN: PAGE, JUDGE_ID: "test", MIN_JUDGE_VERSION: "3", CLAIM_KID: "k1", CLAIM_KEY: "{}", TICKET_KEY: "k", LOCAL_SEED: "seed-ws" };
+  const env = { HB_ORIGIN: SITE, PAGE_ORIGIN: PAGE, JUDGE_ID: "test", MIN_JUDGE_VERSION: "3", CLAIM_KID: "k1", CLAIM_KEY: claimJwk, TICKET_KEY: "k", LOCAL_SEED: "seed-ws" };
   const object = () => Object.assign(new MineObject(ctx, env), {});
   const game = { object: object(), map, count, sockets, info, env };
   env.MINE = { idFromName: (id) => id, get: () => ({ fetch: (request) => {

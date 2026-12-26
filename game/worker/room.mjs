@@ -55,8 +55,13 @@ import { REPLAY_FORMAT, replayOf } from "./replay.mjs";
 /** 现在的奖池（含加注来的）、还剩多少、分完没有。 @typedef {{ type: "pool", seq: number, pool: number, left: number, over: boolean }} PoolMessage */
 /** 内存里留最近这么多条第 2 版推送，网页漏了几条时按序号补（GET /since），不用重读整局。 */
 export const RECENT_LIMIT = 2000;
-/** 每人记最近几件办成的事的钥匙（网页同时在办的最多三件：挖、用道具、和商人交易）。 */
-export const DONE_KEEP = 4;
+/**
+ * 每人记最近几件办成的事的钥匙。网页最多要二十几秒才把同一件事说完三遍，这中间他在手机、电脑上还能挖二十几格；
+ * 记少了，喝药水、买东西的那把会被挤掉，再说一遍就又办一次。
+ */
+export const DONE_KEEP = 32;
+/** 当时的回答只在内存里留最近几件（挤掉了就只说办过了）。 */
+export const ANSWERS_KEEP = 4;
 /** 结束后的导播台整份比这个短才存（Durable Object 一个值最多 2 MB，留点余量）。 */
 export const REPLAY_KEEP_MAX = 1_800_000;
 
@@ -125,18 +130,27 @@ export class MineRoom {
 
   async logList() {
     if (this.logs) return this.logs;
+    // 读的这一会儿又挖了的先记在 noting，读完并进去：读到的那份里可能还没有它
+    this.noting ??= [];
     const all = await this.storage.list({ prefix: "log:" });
     // 读的这一会儿别的事可能先读到、又往后加了：用那一份
-    this.logs ??= [...all].map(([key, value]) => ({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) }))
-      .sort((a, b) => a.seq - b.seq);
+    if (!this.logs) {
+      const rows = [...all].map(([key, value]) => ({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) }));
+      this.logs = [...new Map([...rows, ...this.noting].map((row) => [row.seq, row])).values()].sort((a, b) => a.seq - b.seq);
+      this.noting = null;
+    }
     return this.logs;
   }
 
+  /** 第一次读逐挖记录的这一会儿存下的 @type {import("./replay.mjs").Log[]|null} */
+  noting = null;
+
   /** 存下的里面有 log: 的，读过一遍以后跟着加进内存那一份。 */
   noteLogs(/** @type {Record<string, unknown>} */ entries) {
-    if (!this.logs) return;
+    const to = this.logs ?? this.noting;
+    if (!to) return;
     for (const [key, value] of Object.entries(entries))
-      if (key.startsWith("log:")) this.logs.push({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) });
+      if (key.startsWith("log:")) to.push({ ...(/** @type {Omit<import("./replay.mjs").Log, "seq">} */ (value)), seq: Number(key.slice(4)) });
   }
 
   /**
@@ -318,16 +332,30 @@ export class MineRoom {
   /**
    * 这件事办过没有（网页没等到回答，拿同一把钥匙又说了一遍）：办过就给上次的回答，自己的那份按现在的给。
    * 房间中间重启过就只剩钥匙：说办过了（again），带上那张卡现在的样子（火把、宝库、摊子改了没有序号，按序号
-   * 补不到），挖开的格子网页按序号补一次。没办过是 null。
+   * 补不到），挖开的格子网页按序号补一次。还剩多少、结束没有也按现在的：中间有人加注、局又开了，照旧说“分完了”
+   * 网页会马上替他领取，他就不能再挖了。没办过是 null。
    * @returns {Record<string, unknown>|null}
    */
   once(/** @type {Info} */ info, /** @type {Game} */ game, /** @type {Player} */ player, /** @type {string|undefined} */ k, /** @type {number} */ now, /** @type {number|undefined} */ cardId = undefined) {
     const done = /** @type {Player & { done?: string[] }} */ (player).done;
     if (!k || !done?.includes(k)) return null;
-    const card = cardId === undefined ? undefined : game.cards[cardId];
-    const answer = this.answers.get(player.uid)?.find((item) => item.k === k)?.answer
-      ?? { ok: true, left: budgetLeft(game), ...(card ? { card: publicCard(card, game.rules) } : {}), claimNow: player.status === "playing" && totalOf(player) > 0 && digBlocked(game, player, now, { cooling: false }) !== null };
-    return { ...answer, ...("left" in answer ? { left: budgetLeft(game) } : {}), again: true, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) };
+    const left = budgetLeft(game);
+    const claimNow = player.status === "playing" && totalOf(player) > 0 && digBlocked(game, player, now, { cooling: false }) !== null;
+    const mine = { again: true, me: this.me(info, game, player, now), blocked: this.blocked(info, game, player, now) };
+    const kept = this.answers.get(player.uid)?.find((item) => item.k === k)?.answer;
+    if (!kept) {
+      const card = cardId === undefined ? undefined : game.cards[cardId];
+      return { ok: true, left, ...(card ? { card: publicCard(card, game.rules) } : {}), claimNow, ...mine };
+    }
+    const today = (/** @type {object} */ step) => ({ ...step, left, over: game.over });
+    return {
+      ...kept,
+      ...("left" in kept ? { left } : {}),
+      ...("claimNow" in kept ? { claimNow } : {}),
+      ...(kept.update ? { update: today(kept.update) } : {}),
+      ...(Array.isArray(kept.updates) ? { updates: kept.updates.map(today) } : {}),
+      ...mine,
+    };
   }
 
   /** 办成了：记下钥匙（要在存这个人之前，和这件事一起落盘）；回答在内存里留着。 */
@@ -339,7 +367,7 @@ export class MineRoom {
 
   /** @template {Record<string, unknown>} T @param {number} uid @param {string|undefined} k @param {T} answer @returns {T} */
   keepAnswer(uid, k, answer) {
-    if (k) this.answers.set(uid, [...(this.answers.get(uid) ?? []), { k, answer }].slice(-DONE_KEEP));
+    if (k) this.answers.set(uid, [...(this.answers.get(uid) ?? []), { k, answer }].slice(-ANSWERS_KEEP));
     return answer;
   }
 
@@ -386,8 +414,8 @@ export class MineRoom {
 
   /** 存一个人（和同一次要存的别的）：手上有分的第 2 版局记进 hold:，不再有分时删掉，并确保有闹钟。 */
   async save(/** @type {Game} */ game, /** @type {Player} */ player, /** @type {Record<string, unknown>} */ entries, /** @type {number} */ now) {
-    this.noteLogs(entries);
     if ((game.rules.items ?? 0) < 2) {
+      this.noteLogs(entries);
       await this.storage.put(entries);
       return;
     }
@@ -398,6 +426,12 @@ export class MineRoom {
       entries[key] = 1;
       holders.add(player.uid);
     }
+    // 上面等的这一会儿别的事可能已经存过更新的整局：到存的这一刻再抄一份，旧的不盖新的
+    if (entries.game) {
+      const { cards: _cards, ...meta } = game;
+      entries.game = meta;
+    }
+    this.noteLogs(entries);
     await this.storage.put(entries);
     if (!holding && holders.has(player.uid)) {
       holders.delete(player.uid);

@@ -37,6 +37,8 @@ const INFO_SAVE_MS = 60_000;
 const INFO_SAVE_MAX = 60_000;
 /** 网页说有人加注了（POST /raised）：马上重新读红包信息，但离上一次读至少隔这么久，再多的人来说也是这样。 */
 const NUDGE_GAP_MS = 2000;
+/** rpc 的网页刚连上就说的一声（greet） */
+const HI = JSON.stringify({ type: "hi", rpc: 1 });
 
 /** 结束后的导播台整份在边缘缓存多久（秒）；它不会再变，缓存过期只是再问一次房间 */
 const REPLAY_CACHE_S = 3600;
@@ -61,6 +63,18 @@ function withCors(request, env, response) {
   return out;
 }
 
+/**
+ * 没有的文件：404 不留缓存。Cloudflare 按路径加 _headers，不看有没有这个文件：发版那几秒网页是新的、脚本还没到，
+ * 404 会带着一年的缓存留在他的浏览器里，重开也没用。有的文件平台直接回，不经过这里。
+ * @param {Response} response
+ */
+function unkept(response) {
+  if (response.status < 400) return response;
+  const out = new Response(response.body, response);
+  out.headers.set("cache-control", "no-store");
+  return out;
+}
+
 export default {
   /** @param {Request} request @param {Env} env @param {ExecutionContext} [ctx] */
   async fetch(request, env, ctx) {
@@ -68,7 +82,7 @@ export default {
     if (url.pathname === "/v3") return Response.redirect(`${url.origin}/v3/${url.search}`, 301);
     if (url.pathname === "/v3/")
       return withPageNonce(await pageFrom(await env.ASSETS.fetch(request), env.HB_ORIGIN), () => makeNonce(env.TICKET_KEY, PAGE_NONCE, Date.now()));
-    if (!url.pathname.startsWith("/v3/api/")) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith("/v3/api/")) return unkept(await env.ASSETS.fetch(request));
     if (request.method === "OPTIONS")
       return withCors(request, env, new Response(null, {
         status: 204,
@@ -164,7 +178,8 @@ export class MineObject extends DurableObject {
     const hongbao = /** @type {string|undefined} */ (await this.ctx.storage.get("hongbao"));
     if (!hongbao) return;
     try {
-      const out = await this.room.alarm(await this.info(hongbao), Date.now());
+      // 要新的：存下的还说在进行、其实刚暂停，就不该炸（一分钟最多一次，读不到下面会晚点再来）
+      const out = await this.room.alarm(await this.info(hongbao, { fresh: true }), Date.now());
       if (out.drained.length > 0) this.pushes.push({ type: "drain", uids: out.drained, left: out.left, over: out.over });
     } catch (error) {
       // 红包站读不到：5 分钟后再来
@@ -186,7 +201,8 @@ export class MineObject extends DurableObject {
   /**
    * 红包信息：30 秒内用上次的；30 秒到 5 分钟先用上次的、后台读新的；再旧的等读完。
    * 同时要的共用一次读（以前每 30 秒那一下，正在挖的人都要等红包站、各读一遍）。
-   * fresh（领取）：过了 30 秒就等新的，刚结束、刚暂停的不会照旧签凭证。
+   * fresh（领取、闹钟、导播台）：过了 30 秒就等新的，刚结束、刚暂停的不会照旧签凭证。能加注的局奖池分完了
+   * 也等新的：可能刚有人加注，照旧说“分完了”，网页会马上替他领取，他就不能再挖了。
    */
   async info(/** @type {string} */ hongbao, { fresh = false } = {}) {
     await (this.infoWaking ??= this.wakeInfo());
@@ -196,7 +212,8 @@ export class MineObject extends DurableObject {
     const loading = (this.infoLoading ??= this.loadInfo(hongbao).finally(() => {
       this.infoLoading = null;
     }));
-    if (kept && age < INFO_STALE_MS && !fresh) {
+    const reopens = this.room.game?.over && Array.isArray(kept?.info.raises);
+    if (kept && age < INFO_STALE_MS && !fresh && !reopens) {
       this.ctx.waitUntil(loading.catch(() => {}));
       return kept.info;
     }
@@ -208,12 +225,14 @@ export class MineObject extends DurableObject {
 
   /**
    * 房间刚醒：先用睡前存下的红包信息（照样按上面的 30 秒、5 分钟算），不用每次醒来都等红包站。只用进行中的：
-   * 还没开放、暂停着的可能刚变，要问过红包站才算（docs/PERF.md §2）。
+   * 还没开放、暂停着的可能刚变，要问过红包站才算；超过 5 分钟的、能加注又分完了的也是（docs/PERF.md §2）。
    */
   async wakeInfo() {
     const saved = /** @type {{ info: import("./room.mjs").Info, at: number }|undefined} */ (await this.ctx.storage.get("info"));
-    if (saved && saved.info.status === "active" && !saved.info.paused) this.infoKept ??= saved;
-    this.infoSaved = saved ?? null;
+    this.infoSaved ??= saved ?? null;
+    if (!saved || saved.info.status !== "active" || saved.info.paused || Date.now() - saved.at >= INFO_STALE_MS) return;
+    if (Array.isArray(saved.info.raises) && (await this.room.glance())?.over) return;
+    this.infoKept ??= saved;
   }
 
   /** @type {{ info: import("./room.mjs").Info, at: number }|null} 上次存下的 */
@@ -279,7 +298,9 @@ export class MineObject extends DurableObject {
   async handle(request) {
     const url = new URL(request.url);
     const hongbao = url.searchParams.get("hb") ?? "";
-    const route = `${request.method} ${url.pathname.slice("/v3/api".length)}`;
+    // again/：网页没等到回答又说的一遍，照原来的接口办。以前的游戏站没有这个地址，回 404：它不认钥匙，道具会再用一次
+    const path = url.pathname.slice("/v3/api/".length).replace(/^again\//, "");
+    const route = `${request.method} /${path}`;
     try {
       if (route === "GET /nonce")
         return json({ nonce: await makeNonce(this.env.TICKET_KEY, hongbao, Date.now()) });
@@ -342,7 +363,7 @@ export class MineObject extends DurableObject {
 
       // 导播台（docs/V3_ITEMS.md §26）：结束后谁都能看（外层放进边缘缓存）；进行中要游戏里交过来的票据
       if (route === "GET /replay") {
-        const info = await this.info(hongbao);
+        const info = await this.info(hongbao, { fresh: true });
         const ended = await this.room.ended(info);
         // x-hb-origin：红包站在哪（导播台拼“红包页”的链接；生产、Stage 不一样）
         if (!ended && !(await this.ticketOf(request.headers.get("Authorization"), hongbao)))
@@ -363,7 +384,7 @@ export class MineObject extends DurableObject {
       const who = await this.ticketOf(request.headers.get("Authorization"), hongbao);
       if (!who) return json({ message: "票据过期了，请重新打开矿洞夺宝" }, 401);
 
-      const name = url.pathname.slice("/v3/api/".length);
+      const name = path;
       if (route === "GET /state") return json(await this.room.state(await this.info(hongbao), who.uid, who.name, Date.now()));
       if (["GET /summary", "POST /raised", "POST /dig", "POST /use", "POST /creeper", "POST /claim"].includes(route)) {
         const body = /** @type {Record<string, unknown>} */ (request.method === "POST" ? await request.json().catch(() => ({})) : {});
@@ -445,9 +466,14 @@ export class MineObject extends DurableObject {
 
   /**
    * 刚连上的 rpc 网页：把它手上的序号以后漏的推送发给它，再说可以在连接上办事了。补不了（红包站读不到）
-   * 也说，behind 让网页自己再来问一次。
+   * 也说，behind 让网页自己再来问一次。先说一声 hi：漏的多、网又慢时要下好几秒，网页知道在发，不会自己再要一份。
    */
   async greet(/** @type {WebSocket} */ socket, /** @type {string} */ hongbao, /** @type {{ uid: number, name: string }} */ who, /** @type {string|null} */ seq) {
+    try {
+      socket.send(HI);
+    } catch {
+      return;
+    }
     /** @type {unknown[]} */
     let missed = [];
     let behind = false;
@@ -466,6 +492,8 @@ export class MineObject extends DurableObject {
     } catch {
       // 已经断了
     }
+    // 补漏时炸掉的：fetch 早就发完了，这里要自己推给大家
+    for (const out of this.room.takeOutbox()) this.pushes.push(out);
   }
 
   /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { settle, station } from "./fake-cf.mjs";
+import { settle, station, until } from "./fake-cf.mjs";
 import { MESSAGE_MAX, Pace, RATE_BURST, RATE_CUT, readAsk } from "../worker/act.mjs";
 
 const stations = [];
@@ -17,7 +17,8 @@ async function join(s, { uid = 10001, seq = 0, query = "&rpc=1", exp } = {}) {
   let id = 0;
   return {
     socket,
-    frames: () => socket.heard.map((text) => JSON.parse(text)),
+    // 刚连上那一声 hi 不算
+    frames: () => socket.heard.map((text) => JSON.parse(text)).filter((data) => data.type !== "hi"),
     say: async (name, body, k) => {
       const mine = ++id;
       socket.send(JSON.stringify({ id: mine, ...(k ? { k } : {}), do: name, in: body }));
@@ -168,6 +169,98 @@ describe("在实时连接上办事", () => {
     assert.equal(s.count.paths.filter((path) => path === "since").length, 0);
   });
 
+  it("刚连上先说一声 hi，不等补漏读完", async () => {
+    const s = await open();
+    let go = () => {};
+    s.object.room.since = async () => { await new Promise((resolve) => { go = () => resolve(undefined); }); return { messages: [] }; };
+    const me = await join(s);
+    assert.deepEqual(me.socket.heard.map((text) => JSON.parse(text)), [{ type: "hi", rpc: 1 }]);
+    go();
+    await until(() => me.socket.heard.length === 2);
+    assert.deepEqual(JSON.parse(me.socket.heard[1]), [{ type: "ready", rpc: 1 }]);
+  });
+
+  it("手机上那一件没等到回答，电脑上又办成了二十件：再说一遍还是只办一次", async () => {
+    const s = await open();
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    const player = s.object.room.players.get(10001);
+    player.items.potion = 3;
+    await post(s, "use", { item: "potion", k: KEY });
+    for (let i = 0; i < 20; i++) s.object.room.done(player, `computer-dig-${i}`);
+    const { out } = await post(s, "use", { item: "potion", k: KEY });
+    assert.deepEqual([out.again, player.items.potion], [true, 2]);
+  });
+
+  it("苦力怕说两遍：只炸一次", async () => {
+    const s = await open({ creeper: 60 });
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    const player = s.object.room.players.get(10001);
+    Object.assign(player, { points: 1000, activeAt: Date.now() - 120_000, lastDigAt: Date.now() - 120_000 });
+    const { room } = s.object;
+    const now = Date.now();
+    const both = await Promise.all([1, 2].map(() => room.creeper(s.info, 10001, "p10001", now, { k: KEY })));
+    assert.deepEqual(both.map((out) => out.ok), [true, true]);
+    assert.equal(player.points, 1000 - both[0].lost);
+    assert.ok(both[0].lost > 0);
+    assert.equal((await room.creeper(s.info, 10001, "p10001", now, { k: KEY })).again, true);
+  });
+
+  it("回答丢了、再说一遍以前有人加注：还剩多少、结束没有按现在的，不叫他领取", async () => {
+    const s = await open({ digInterval: 1 });
+    Object.assign(s.info, { units: { pool: 10000, raised: 0, unclaimed: 10000 }, raises: [] });
+    const me = await join(s);
+    await me.say("summary", {});
+    const { game } = s.object.room;
+    game.cards[1].deck = game.cards[1].deck.map(() => "emerald");
+    game.used = game.pool - 1;
+    const first = (await me.say("dig", { cardId: 1, index: 0 }, KEY)).out;
+    assert.deepEqual([first.update.over, first.claimNow], [true, true]);
+    Object.assign(s.info, { pool: "150.00", units: { pool: 15000, raised: 5000, unclaimed: 15000 }, raises: [{ n: 1, username: "r", units: 5000, at: new Date().toISOString() }] });
+    await s.object.loadInfo("hb1");
+    const { out } = await post(s, "dig", { cardId: 1, index: 0, v: 2, k: KEY });
+    assert.deepEqual([out.again, out.update.over, out.update.left, out.claimNow, out.blocked], [true, false, 5000, false, null]);
+  });
+
+  it("补漏时炸掉的：马上推给别人", async () => {
+    const s = await open({ digInterval: 1 });
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    await post(s, "dig", { cardId: 1, index: 1, v: 2 }, 10003);
+    const player = stored(s);
+    s.map.set("player:10001", { ...player, points: player.points + 100, activeAt: Date.now() - 20 * 60_000 });
+    s.map.set("game", { ...s.map.get("game"), used: s.map.get("game").used + 100 });
+    s.wake();
+    const other = await join(s, { uid: 10002, seq: 2 });
+    await join(s, { seq: 0 });
+    s.object.pushes.flush();
+    assert.equal(other.frames().flat().filter((message) => message.type === "drain").length, 1);
+  });
+
+  it("连接上说得太快：先回 429、不进牌局，一直太快就断开（1008）", async () => {
+    const s = await open();
+    const me = await join(s);
+    for (let id = 1; id <= RATE_BURST + RATE_CUT + 1; id++) if (me.socket.open) me.socket.send(JSON.stringify({ id, do: "summary", in: {} }));
+    await settle();
+    const words = me.frames().filter((data) => data.re).map((data) => data.status);
+    assert.ok(words.filter((status) => status === 200).length <= RATE_BURST + 1);
+    assert.ok(words.filter((status) => status === 429).length >= RATE_CUT - 1);
+    assert.equal(me.socket.closed, 1008);
+  });
+
+  it("again/ 是再说的那一遍：照原来的接口办", async () => {
+    const s = await open();
+    assert.equal((await post(s, "again/dig", { cardId: 1, index: 0, v: 2, k: KEY })).out.ok, true);
+    assert.equal((await post(s, "again/nothing", {})).status, 404);
+  });
+
+  it("没有的文件：404 不留缓存；有的照旧", async () => {
+    const s = await open();
+    const year = "public, max-age=31536000, immutable";
+    s.env.ASSETS = { fetch: async (request) => new Response(null, { status: request.url.endsWith("GONE.js") ? 404 : 200, headers: { "cache-control": year } }) };
+    const gone = await s.fetch("../assets/main-GONE.js");
+    assert.deepEqual([gone.status, gone.headers.get("cache-control")], [404, "no-store"]);
+    assert.equal((await s.fetch("../assets/main-NEW.js")).headers.get("cache-control"), year);
+  });
+
   it("说得太快：超出的不进牌局（429），一直太快就断开；乱说的不理", async () => {
     const pace = new Pace();
     const said = Array.from({ length: RATE_BURST + RATE_CUT + 1 }, () => pace.take(1, 1000));
@@ -228,12 +321,93 @@ describe("房间睡醒：红包信息和整局（docs/PERF.md §2）", () => {
 
   it("领取要新的：存下的说还在进行、其实刚结束，不签凭证；挖格子最多晚一次知道", async () => {
     const s = await open();
-    await read(s, "state");
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    s.map.set("player:10001", { ...stored(s), points: 500 });
     s.info.status = "ended";
     sleep(s, 40_000);
     const { out: answer } = await post(s, "claim", {});
-    assert.equal(answer.ok, false);
-    assert.equal(answer.voucher, undefined);
+    assert.deepEqual([answer.ok, answer.voucher, stored(s).status], [false, undefined, "playing"]);
+    assert.match(answer.message, /已经结束/);
+  });
+
+  it("红包站不通、存下的超过 5 分钟：不签凭证、不让挖", async () => {
+    const s = await open({ digInterval: 1 });
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    s.map.set("player:10001", { ...stored(s), points: 500, lastDigAt: 0 });
+    sleep(s, 6 * 60_000);
+    s.count.down = true;
+    assert.deepEqual([(await post(s, "claim", {})).status, (await post(s, "dig", { cardId: 1, index: 5, v: 2 })).status], [503, 503]);
+    assert.deepEqual([stored(s).status, stored(s).digs], ["playing", 1]);
+  });
+
+  /** 能加注的局，奖池刚分完；红包站上已经有人加了 50，还没人告诉游戏站 */
+  async function raisedBehind() {
+    const s = await open({ digInterval: 1 });
+    Object.assign(s.info, { units: { pool: 10000, raised: 0, unclaimed: 10000 }, raises: [] });
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    await post(s, "dig", { cardId: 1, index: 1, v: 2 }, 10002);
+    const slow = globalThis.fetch;
+    // 红包站答得慢：答得快的话，后台那一次赶在回答前面，看不出等没等
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes("/api/hongbao/")) await new Promise((resolve) => setTimeout(resolve, 50));
+      return slow(url, init);
+    };
+    const raise = () => Object.assign(s.info, { pool: "150.00", units: { pool: 15000, raised: 5000, unclaimed: 15000 }, raises: [{ n: 1, username: "r", units: 5000, at: new Date().toISOString() }] });
+    return { s, raise, done: () => { globalThis.fetch = slow; } };
+  }
+
+  it("分完了、能加注的局：房间睡醒先问红包站，不拿睡前那份说“分完了”（网页会马上替他领取）", async () => {
+    const { s, raise, done } = await raisedBehind();
+    try {
+      s.map.set("game", { ...s.map.get("game"), used: 10000, over: true });
+      sleep(s, 60_000);
+      raise();
+      const me = await join(s, { seq: 1 });
+      await until(() => me.frames().length > 0);
+      const { state } = me.frames().flat().find((message) => message.type === "state");
+      assert.deepEqual([state.game.over, state.game.pool, state.blocked], [false, 15000, null]);
+    } finally {
+      done();
+    }
+  });
+
+  it("分完了、能加注的局：房间醒着也一样", async () => {
+    const { s, raise, done } = await raisedBehind();
+    try {
+      Object.assign(s.object.room.game, { used: 10000, over: true });
+      s.object.infoKept.at -= 60_000;
+      raise();
+      const { out } = await read(s, "state");
+      assert.deepEqual([out.game.over, out.game.pool, out.blocked], [false, 15000, null]);
+    } finally {
+      done();
+    }
+  });
+
+  it("闹钟要新的：存下的说还在进行、其实暂停了，不炸", async () => {
+    const s = await open({ creeper: 60 });
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    s.map.set("player:10001", { ...stored(s), points: 1000, activeAt: Date.now() - 20 * 60_000 });
+    s.map.set("game", { ...s.map.get("game"), used: 1000 });
+    s.map.set("hold:10001", 1);
+    s.map.set("hongbao", "hb1");
+    s.info.paused = true;
+    sleep(s, 60_000);
+    await s.object.alarm();
+    assert.equal(stored(s).points, 1000);
+    s.info.paused = false;
+    sleep(s, 60_000);
+    await s.object.alarm();
+    assert.ok(stored(s).points < 1000);
+  });
+
+  it("导播台要新的：局刚结束、存下的还说在进行，第一次打开就是结束后的整份", async () => {
+    const s = await open();
+    await post(s, "dig", { cardId: 1, index: 0, v: 2 });
+    s.info.status = "ended";
+    sleep(s, 60_000);
+    const response = await s.fetch("replay?hb=hb1");
+    assert.deepEqual([response.status, (await response.json()).over], [200, true]);
   });
 
   it("没有变的红包信息一分钟最多存一次，变了马上存", async () => {

@@ -25,6 +25,6 @@ if (await stat(v3).catch(() => null)) await cp(v3, new URL("v3/", out), { recurs
 else console.log("还没有 v3 的构建（page/frontend/dist-v3/），只放了 v2");
 // 静态文件的缓存（Workers 静态资源认根上的 _headers）：带散列的 JS、CSS 永远不变；1.21.4 目录下的贴图、
 // 音效名字里没有散列，给 30 天（换内容时要换目录名）。以前全是 max-age=0，每次打开都重新核对八十来个文件。
-// 规则写窄：没有的文件（404）别带上一年的缓存，发版那一下拿到 404 会一直坏着
+// 平台只看路径，没有的文件（404）也带这些头：game/worker/index.mjs 的 unkept 把 404 改成 no-store
 await writeFile(new URL("_headers", out), HEADERS);
 console.log("游戏站发布目录：game/dist/");

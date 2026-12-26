@@ -851,6 +851,48 @@ describe("同一拍到的几件事（docs/PERF.md §1）", () => {
     }
   });
 
+  /** 两件事谁先谁后，各错开 0–20 个微任务 */
+  const BOTH = Array.from({ length: 41 }, (_, i) => i - 20);
+  /** 三个人各挖过一格、手上各有 200 多，好久没动了；房间刚睡醒 */
+  async function idlers() {
+    const storage = memory();
+    const { map } = storage;
+    /** @type {number|null} */
+    let at = null;
+    const withAlarm = { ...tools, seed: () => "race", alarm: { get: async () => at, set: async (/** @type {number} */ value) => { at = value; } } };
+    const first = new MineRoom(storage, withAlarm);
+    for (let i = 0; i < 3; i++) await first.dig(rich, 7 + i, "p", { cardId: 1, index: i }, NOW + i * 1000);
+    for (const uid of [7, 8, 9]) {
+      map.set(`player:${uid}`, { ...map.get(`player:${uid}`), points: map.get(`player:${uid}`).points + 200 });
+      map.set(`hold:${uid}`, 1);
+    }
+    map.set("game", { ...map.get("game"), used: map.get("game").used + 600 });
+    return { map, room: new MineRoom(storage, withAlarm), now: NOW + 20 * 60_000 };
+  }
+
+  it("闹钟和挖一格同时到：存下的奖池用了多少，和每人手上的加起来一样", async () => {
+    for (const ticks of BOTH) {
+      const { map, room, now } = await idlers();
+      await Promise.all([
+        later(Math.max(0, -ticks)).then(() => room.alarm(rich, now)),
+        later(Math.max(0, ticks)).then(() => room.dig(rich, 20, "n", { cardId: 1, index: 10 }, now)),
+      ]);
+      const held = [...map].filter(([key]) => key.startsWith("player:")).reduce((sum, [, player]) => sum + player.points + (player.chest ?? 0), 0);
+      assert.deepEqual([map.get("game").used, map.get("game").seq], [held, 4], `错开 ${ticks} 拍`);
+    }
+  });
+
+  it("导播台第一次读逐挖记录时有人挖：一挖不少", async () => {
+    for (const ticks of BOTH) {
+      const { room, now } = await idlers();
+      await Promise.all([
+        later(Math.max(0, -ticks)).then(() => room.replay(rich)),
+        later(Math.max(0, ticks)).then(() => room.dig(rich, 20, "n", { cardId: 1, index: 10 }, now)),
+      ]);
+      assert.equal(JSON.parse(await room.replay(rich)).digs.length, 4, `错开 ${ticks} 拍`);
+    }
+  });
+
   it("第一次来的人两件事同时到：也是同一个人", async () => {
     for (const ticks of TICKS) {
       const { map, room, now } = await woken();
